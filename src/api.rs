@@ -7,6 +7,7 @@
 //! actually talk to a Centreon instance
 
 pub mod auth;
+pub mod monitoring;
 pub mod platform;
 
 use std::borrow::Cow;

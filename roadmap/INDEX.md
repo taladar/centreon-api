@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 4 |
-| blocked | 7 |
+| ready | 6 |
+| blocked | 4 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 14 |
+| done | 15 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -32,7 +32,9 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
 | — | [`config-1`](ready/config-1-config-hosts-read.md) | — | ready |
-| — | [`monitoring-1`](ready/monitoring-1-resources-listing.md) | — | ready |
+| — | [`docs-1`](ready/docs-1-readme-capability-matrix.md) | — | ready |
+| — | [`monitoring-2`](ready/monitoring-2-acknowledgements.md) | — | ready |
+| — | [`monitoring-3`](ready/monitoring-3-downtimes.md) | — | ready |
 | — | [`testing-1`](ready/testing-1-fixture-tests.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
 
@@ -46,7 +48,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 ### monitoring
 
 - [`monitoring-4`](ideas/monitoring-4-metrics-timeline.md) — metrics/timeline
-  endpoints (blocked by `monitoring-1`)
+  endpoints (blocked by `monitoring-1` (done))
 
 ### config
 
@@ -57,13 +59,14 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (4)
+## ready (6)
 
 ### monitoring
 
-- [`monitoring-1`](ready/monitoring-1-resources-listing.md) —
-  monitoring/resources listing (blocked by `query-1` (done), `query-2` (done),
-  `auth-2` (done))
+- [`monitoring-2`](ready/monitoring-2-acknowledgements.md) — acknowledgements
+  (list + create host/service) (blocked by `monitoring-1` (done))
+- [`monitoring-3`](ready/monitoring-3-downtimes.md) — downtimes (list + create +
+  delete) (blocked by `monitoring-1` (done))
 
 ### config
 
@@ -78,14 +81,12 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
   for integration tests
 
-## blocked (7)
+### docs
 
-### monitoring
+- [`docs-1`](ready/docs-1-readme-capability-matrix.md) — README capability
+  matrix + crate docs (blocked by `monitoring-1` (done))
 
-- [`monitoring-2`](blocked/monitoring-2-acknowledgements.md) — acknowledgements
-  (list + create host/service) (blocked by `monitoring-1`)
-- [`monitoring-3`](blocked/monitoring-3-downtimes.md) — downtimes (list +
-  create + delete) (blocked by `monitoring-1`)
+## blocked (4)
 
 ### config
 
@@ -99,17 +100,12 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`testing-3`](blocked/testing-3-live-test-convention.md) — live-test
   convention wired to container (blocked by `testing-2`)
 
-### docs
-
-- [`docs-1`](blocked/docs-1-readme-capability-matrix.md) — README capability
-  matrix + crate docs (blocked by `monitoring-1`)
-
 ### release
 
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (14)
+## done (15)
 
 ### scaffold
 
@@ -152,3 +148,9 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 - [`platform-1`](done/platform-1-platform-versions.md) — platform versions
   endpoint (smoke test) (blocked by `core-5` (done))
+
+### monitoring
+
+- [`monitoring-1`](done/monitoring-1-resources-listing.md) —
+  monitoring/resources listing (blocked by `query-1` (done), `query-2` (done),
+  `auth-2` (done))

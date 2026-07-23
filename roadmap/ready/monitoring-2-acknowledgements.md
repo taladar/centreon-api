@@ -2,7 +2,7 @@
 id: monitoring-2
 title: acknowledgements (list + create host/service)
 topic: monitoring
-status: blocked
+status: ready
 blocked_by: [monitoring-1]
 ---
 

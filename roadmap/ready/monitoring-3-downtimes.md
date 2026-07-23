@@ -2,7 +2,7 @@
 id: monitoring-3
 title: downtimes (list + create + delete)
 topic: monitoring
-status: blocked
+status: ready
 blocked_by: [monitoring-1]
 ---
 
