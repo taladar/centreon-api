@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 4 |
+| ready | 3 |
 | blocked | 17 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 4 |
+| done | 5 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,7 +31,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`core-3`](ready/core-3-serde-helpers.md) | — | ready |
 | — | [`core-4`](ready/core-4-endpoint-traits.md) | — | ready |
 | — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
@@ -57,12 +56,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (4)
+## ready (3)
 
 ### core
 
-- [`core-3`](ready/core-3-serde-helpers.md) — serde helpers (datetimes,
-  empty-string-None, int-bool)
 - [`core-4`](ready/core-4-endpoint-traits.md) — Endpoint trait + marker traits +
   QueryParams port from redmine-api (blocked by `core-1` (done))
 
@@ -140,7 +137,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (4)
+## done (5)
 
 ### scaffold
 
@@ -154,3 +151,5 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`core-1`](done/core-1-error-enum.md) — error enum
 - [`core-2`](done/core-2-instance-config.md) — CentreonInstance config +
   CentreonAuth + TOML loading
+- [`core-3`](done/core-3-serde-helpers.md) — serde helpers (datetimes,
+  empty-string-None, int-bool)
