@@ -7,6 +7,7 @@
 pub mod api;
 pub mod config;
 pub mod error;
+pub mod search;
 pub mod serde;
 
 pub use api::{
@@ -15,3 +16,4 @@ pub use api::{
 };
 pub use config::{CentreonAuth, CentreonInstance};
 pub use error::Error;
+pub use search::{Search, SearchOperator, SortBy, SortOrder};

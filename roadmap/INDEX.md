@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 3 |
-| blocked | 10 |
+| ready | 5 |
+| blocked | 7 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 12 |
+| done | 13 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,8 +31,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
+| — | [`config-1`](ready/config-1-config-hosts-read.md) | — | ready |
+| — | [`monitoring-1`](ready/monitoring-1-resources-listing.md) | — | ready |
 | — | [`query-3`](ready/query-3-all-pages-stream.md) | — | ready |
+| — | [`testing-1`](ready/testing-1-fixture-tests.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
 
 ## ideas (5)
@@ -40,7 +42,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 ### query
 
 - [`query-4`](ideas/query-4-typed-search-fields.md) — typed per-endpoint
-  search-field enums (blocked by `query-2`)
+  search-field enums (blocked by `query-2` (done))
 
 ### monitoring
 
@@ -56,27 +58,36 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (3)
+## ready (5)
 
 ### query
 
-- [`query-2`](ready/query-2-search-dsl.md) — search/sort DSL Serialize to
-  operator JSON + query params (blocked by `core-1` (done))
 - [`query-3`](ready/query-3-all-pages-stream.md) — AllPages iterator +
   AllPagesAsync stream (blocked by `query-1` (done))
 
+### monitoring
+
+- [`monitoring-1`](ready/monitoring-1-resources-listing.md) —
+  monitoring/resources listing (blocked by `query-1` (done), `query-2` (done),
+  `auth-2` (done))
+
+### config
+
+- [`config-1`](ready/config-1-config-hosts-read.md) — configuration hosts read
+  (blocked by `query-1` (done), `query-2` (done), `auth-2` (done))
+
 ### testing
 
+- [`testing-1`](ready/testing-1-fixture-tests.md) — fixture tests: canned JSON
+  from OpenAPI spec examples + DSL serialization (blocked by `query-2` (done),
+  `core-5` (done))
 - [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
   for integration tests
 
-## blocked (10)
+## blocked (7)
 
 ### monitoring
 
-- [`monitoring-1`](blocked/monitoring-1-resources-listing.md) —
-  monitoring/resources listing (blocked by `query-1` (done), `query-2`, `auth-2`
-  (done))
 - [`monitoring-2`](blocked/monitoring-2-acknowledgements.md) — acknowledgements
   (list + create host/service) (blocked by `monitoring-1`)
 - [`monitoring-3`](blocked/monitoring-3-downtimes.md) — downtimes (list +
@@ -84,8 +95,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 ### config
 
-- [`config-1`](blocked/config-1-config-hosts-read.md) — configuration hosts read
-  (blocked by `query-1` (done), `query-2`, `auth-2` (done))
 - [`config-2`](blocked/config-2-config-groups-read.md) — host groups + service
   groups read (blocked by `config-1`)
 - [`config-3`](blocked/config-3-config-services-read.md) — services read
@@ -93,9 +102,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 ### testing
 
-- [`testing-1`](blocked/testing-1-fixture-tests.md) — fixture tests: canned JSON
-  from OpenAPI spec examples + DSL serialization (blocked by `query-2`, `core-5`
-  (done))
 - [`testing-3`](blocked/testing-3-live-test-convention.md) — live-test
   convention wired to container (blocked by `testing-2`)
 
@@ -109,7 +115,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (12)
+## done (13)
 
 ### scaffold
 
@@ -143,6 +149,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 - [`query-1`](done/query-1-pagination.md) — ResponsePage +
   json_response_body_page/all_pages + meta parsing (blocked by `core-5` (done))
+- [`query-2`](done/query-2-search-dsl.md) — search/sort DSL Serialize to
+  operator JSON + query params (blocked by `core-1` (done))
 
 ### platform
 

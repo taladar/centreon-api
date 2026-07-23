@@ -2,7 +2,7 @@
 id: testing-1
 title: fixture tests: canned JSON from OpenAPI spec examples + DSL serialization
 topic: testing
-status: blocked
+status: ready
 blocked_by: [query-2, core-5]
 ---
 
