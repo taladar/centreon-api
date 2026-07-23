@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 6 |
+| ready | 5 |
 | blocked | 4 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 15 |
+| done | 16 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -33,7 +33,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | --- | --- | --- | --- |
 | — | [`config-1`](ready/config-1-config-hosts-read.md) | — | ready |
 | — | [`docs-1`](ready/docs-1-readme-capability-matrix.md) | — | ready |
-| — | [`monitoring-2`](ready/monitoring-2-acknowledgements.md) | — | ready |
 | — | [`monitoring-3`](ready/monitoring-3-downtimes.md) | — | ready |
 | — | [`testing-1`](ready/testing-1-fixture-tests.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
@@ -59,12 +58,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (6)
+## ready (5)
 
 ### monitoring
 
-- [`monitoring-2`](ready/monitoring-2-acknowledgements.md) — acknowledgements
-  (list + create host/service) (blocked by `monitoring-1` (done))
 - [`monitoring-3`](ready/monitoring-3-downtimes.md) — downtimes (list + create +
   delete) (blocked by `monitoring-1` (done))
 
@@ -105,7 +102,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (15)
+## done (16)
 
 ### scaffold
 
@@ -154,3 +151,5 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`monitoring-1`](done/monitoring-1-resources-listing.md) —
   monitoring/resources listing (blocked by `query-1` (done), `query-2` (done),
   `auth-2` (done))
+- [`monitoring-2`](done/monitoring-2-acknowledgements.md) — acknowledgements
+  (list + create host/service) (blocked by `monitoring-1` (done))

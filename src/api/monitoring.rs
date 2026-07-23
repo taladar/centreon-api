@@ -1,10 +1,13 @@
-//! Monitoring endpoints of the Centreon REST API, currently
-//! `GET monitoring/resources` which lists hosts and services with their
-//! realtime status in a unified resource representation
+//! Monitoring endpoints of the Centreon REST API: `GET
+//! monitoring/resources` which lists hosts and services with their
+//! realtime status in a unified resource representation, `GET
+//! monitoring/acknowledgements` which lists host and service
+//! acknowledgements and the `POST` endpoints acknowledging a host or
+//! service
 //!
-//! This is the endpoint behind the Resource Status page of the Centreon
-//! web UI and the main consumer of the search DSL ([Search]), the sort
-//! DSL ([SortBy]) and the pagination request methods
+//! The resource listing is the endpoint behind the Resource Status page
+//! of the Centreon web UI and the main consumer of the search DSL
+//! ([Search]), the sort DSL ([SortBy]) and the pagination request methods
 
 use std::borrow::Cow;
 
@@ -513,9 +516,319 @@ pub struct Resource {
     pub severity: Option<ResourceSeverity>,
 }
 
+/// The endpoint for `GET monitoring/acknowledgements`, listing the
+/// acknowledgements of both hosts and services.
+///
+/// This is a [Pageable] endpoint, use it with
+/// `json_response_body_page`, `json_response_body_all_pages`,
+/// `json_response_body_all_pages_iter` (blocking) or
+/// `json_response_body_all_pages_stream` (async) and [Acknowledgement]
+/// as the result type.
+///
+/// ```
+/// use centreon_api::api::monitoring::ListAcknowledgements;
+/// use centreon_api::search::{Search, SortBy};
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = ListAcknowledgements::builder()
+///     .search(Search::equal("host_id", 14))
+///     .sort_by(vec![SortBy::descending("entry_time")])
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Default, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct ListAcknowledgements {
+    /// only return acknowledgements matching this search expression
+    #[builder(default, setter(strip_option))]
+    search: Option<Search>,
+    /// return the acknowledgements sorted by these criteria, in slice
+    /// order of priority
+    #[builder(default)]
+    sort_by: Vec<SortBy>,
+}
+
+impl ListAcknowledgements {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> ListAcknowledgementsBuilder {
+        ListAcknowledgementsBuilder::default()
+    }
+}
+
+impl Endpoint for ListAcknowledgements {
+    fn method(&self) -> Method {
+        Method::GET
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        "monitoring/acknowledgements".into()
+    }
+
+    fn parameters(&self) -> QueryParams<'_> {
+        let mut params = QueryParams::default();
+        params.push_opt("search", self.search.as_ref());
+        if !self.sort_by.is_empty() {
+            params.push("sort_by", self.sort_by.as_slice());
+        }
+        params
+    }
+}
+
+impl ReturnsJsonResponse for ListAcknowledgements {}
+impl Pageable for ListAcknowledgements {}
+
+/// a host or service acknowledgement as returned by [ListAcknowledgements],
+/// following the `Acknowledgement.Host`/`Acknowledgement.Service` schemas
+/// of the Centreon OpenAPI spec
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Acknowledgement {
+    /// the id of the acknowledgement
+    pub id: u64,
+    /// the id of the acknowledged host
+    pub host_id: u64,
+    /// the id of the acknowledged service, null or missing for host
+    /// acknowledgements
+    #[serde(default)]
+    pub service_id: Option<u64>,
+    /// the id of the poller monitoring the acknowledged resource
+    #[serde(default)]
+    pub poller_id: Option<u64>,
+    /// the id of the contact who requested the acknowledgement
+    #[serde(default)]
+    pub author_id: Option<u64>,
+    /// the name of the contact who requested the acknowledgement
+    #[serde(default)]
+    pub author_name: Option<String>,
+    /// the comment describing the acknowledgement
+    #[serde(default)]
+    pub comment: Option<String>,
+    /// the date the acknowledgement was requested
+    #[serde(
+        default,
+        deserialize_with = "crate::serde::deserialize_optional_centreon_timestamp"
+    )]
+    pub entry_time: Option<time::OffsetDateTime>,
+    /// the date the cancellation of the acknowledgement was requested,
+    /// null while the acknowledgement is active
+    #[serde(
+        default,
+        deserialize_with = "crate::serde::deserialize_optional_centreon_timestamp"
+    )]
+    pub deletion_time: Option<time::OffsetDateTime>,
+    /// whether notification is sent to the contacts linked to the host or
+    /// service
+    #[serde(default)]
+    pub is_notify_contacts: Option<bool>,
+    /// whether the acknowledgement is maintained when the scheduler
+    /// restarts
+    #[serde(default)]
+    pub is_persistent_comment: Option<bool>,
+    /// whether the acknowledgement is maintained when the status changes
+    /// to another non-OK status
+    #[serde(default)]
+    pub is_sticky: Option<bool>,
+    /// the state of the acknowledged resource when it was acknowledged,
+    /// 1 for WARNING, 2 for CRITICAL and 3 for UNKNOWN
+    #[serde(default)]
+    pub state: Option<u64>,
+}
+
+/// the request body shared by [AddHostAcknowledgement] (which additionally
+/// serializes `with_services`) and [AddServiceAcknowledgement], following
+/// the `Acknowledgement.Host.Add`/`Acknowledgement.Service.Add` schemas of
+/// the Centreon OpenAPI spec
+///
+/// the optional flags are left out of the body entirely when unset so the
+/// Centreon server-side defaults apply
+#[derive(Debug, Serialize)]
+struct AcknowledgementAddBody<'a> {
+    /// the comment describing the acknowledgement
+    comment: &'a str,
+    /// whether notification is sent to the contacts linked to the host or
+    /// service
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_notify_contacts: Option<bool>,
+    /// whether the acknowledgement is maintained when the scheduler
+    /// restarts
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_persistent_comment: Option<bool>,
+    /// whether the acknowledgement is maintained when the status changes
+    /// to another non-OK status
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_sticky: Option<bool>,
+    /// whether to also acknowledge all services of the host, only used by
+    /// [AddHostAcknowledgement]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    with_services: Option<bool>,
+}
+
+/// serialize an [AcknowledgementAddBody] into the `(mime type, data)` pair
+/// returned by [Endpoint::body]
+fn acknowledgement_body(
+    body: &AcknowledgementAddBody<'_>,
+) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error> {
+    let mut data = Vec::new();
+    let mut serializer = serde_json::Serializer::new(&mut data);
+    serde_path_to_error::serialize(body, &mut serializer)?;
+    Ok(Some(("application/json", data)))
+}
+
+/// The endpoint for `POST monitoring/hosts/{host_id}/acknowledgements`,
+/// acknowledging the current problem status of a host.
+///
+/// The request returns no response body (204), use it with
+/// `ignore_response_body`.
+///
+/// ```
+/// use centreon_api::api::monitoring::AddHostAcknowledgement;
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = AddHostAcknowledgement::builder()
+///     .host_id(14)
+///     .comment("network maintenance, being worked on")
+///     .is_sticky(true)
+///     .with_services(true)
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct AddHostAcknowledgement<'a> {
+    /// the id of the host to acknowledge
+    host_id: u64,
+    /// the comment describing the acknowledgement
+    #[builder(setter(into))]
+    comment: Cow<'a, str>,
+    /// whether notification is sent to the contacts linked to the host,
+    /// leaving this unset uses the Centreon server-side default
+    #[builder(default, setter(strip_option))]
+    is_notify_contacts: Option<bool>,
+    /// whether the acknowledgement is maintained when the scheduler
+    /// restarts, leaving this unset uses the Centreon server-side default
+    #[builder(default, setter(strip_option))]
+    is_persistent_comment: Option<bool>,
+    /// whether the acknowledgement is maintained when the status changes
+    /// to another non-OK status, leaving this unset uses the Centreon
+    /// server-side default
+    #[builder(default, setter(strip_option))]
+    is_sticky: Option<bool>,
+    /// whether to also acknowledge all services of the host, leaving this
+    /// unset uses the Centreon server-side default
+    #[builder(default, setter(strip_option))]
+    with_services: Option<bool>,
+}
+
+impl<'a> AddHostAcknowledgement<'a> {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> AddHostAcknowledgementBuilder<'a> {
+        AddHostAcknowledgementBuilder::default()
+    }
+}
+
+impl Endpoint for AddHostAcknowledgement<'_> {
+    fn method(&self) -> Method {
+        Method::POST
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        format!("monitoring/hosts/{}/acknowledgements", self.host_id).into()
+    }
+
+    fn body(&self) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error> {
+        acknowledgement_body(&AcknowledgementAddBody {
+            comment: &self.comment,
+            is_notify_contacts: self.is_notify_contacts,
+            is_persistent_comment: self.is_persistent_comment,
+            is_sticky: self.is_sticky,
+            with_services: self.with_services,
+        })
+    }
+}
+
+/// The endpoint for
+/// `POST monitoring/hosts/{host_id}/services/{service_id}/acknowledgements`,
+/// acknowledging the current problem status of a service.
+///
+/// The request returns no response body (204), use it with
+/// `ignore_response_body`.
+///
+/// ```
+/// use centreon_api::api::monitoring::AddServiceAcknowledgement;
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = AddServiceAcknowledgement::builder()
+///     .host_id(14)
+///     .service_id(31)
+///     .comment("disk being replaced")
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct AddServiceAcknowledgement<'a> {
+    /// the id of the host the service to acknowledge belongs to
+    host_id: u64,
+    /// the id of the service to acknowledge
+    service_id: u64,
+    /// the comment describing the acknowledgement
+    #[builder(setter(into))]
+    comment: Cow<'a, str>,
+    /// whether notification is sent to the contacts linked to the service,
+    /// leaving this unset uses the Centreon server-side default
+    #[builder(default, setter(strip_option))]
+    is_notify_contacts: Option<bool>,
+    /// whether the acknowledgement is maintained when the scheduler
+    /// restarts, leaving this unset uses the Centreon server-side default
+    #[builder(default, setter(strip_option))]
+    is_persistent_comment: Option<bool>,
+    /// whether the acknowledgement is maintained when the status changes
+    /// to another non-OK status, leaving this unset uses the Centreon
+    /// server-side default
+    #[builder(default, setter(strip_option))]
+    is_sticky: Option<bool>,
+}
+
+impl<'a> AddServiceAcknowledgement<'a> {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> AddServiceAcknowledgementBuilder<'a> {
+        AddServiceAcknowledgementBuilder::default()
+    }
+}
+
+impl Endpoint for AddServiceAcknowledgement<'_> {
+    fn method(&self) -> Method {
+        Method::POST
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        format!(
+            "monitoring/hosts/{}/services/{}/acknowledgements",
+            self.host_id, self.service_id
+        )
+        .into()
+    }
+
+    fn body(&self) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error> {
+        acknowledgement_body(&AcknowledgementAddBody {
+            comment: &self.comment,
+            is_notify_contacts: self.is_notify_contacts,
+            is_persistent_comment: self.is_persistent_comment,
+            is_sticky: self.is_sticky,
+            with_services: None,
+        })
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::{
+        Acknowledgement, AddHostAcknowledgement, AddServiceAcknowledgement, ListAcknowledgements,
         ListResources, Resource, ResourceIcon, ResourceLinks, ResourceLinksEndpoints,
         ResourceLinksExternals, ResourceLinksUris, ResourceParent, ResourceSeverity, ResourceState,
         ResourceStatus, ResourceStatusName, ResourceType, StatusType,
@@ -882,6 +1195,212 @@ mod test {
                 performance_data: None,
                 is_notification_enabled: None,
                 severity: None,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_acknowledgements_endpoint_defaults() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListAcknowledgements::builder().build()?;
+        assert_eq!(endpoint.method(), Method::GET);
+        assert_eq!(endpoint.endpoint(), "monitoring/acknowledgements");
+        assert!(
+            endpoint.body()?.is_none(),
+            "list acknowledgements should not have a request body"
+        );
+        let mut url = url::Url::parse("https://example.com/centreon/api/latest/")?;
+        url = url.join(&endpoint.endpoint())?;
+        endpoint.parameters().add_to_url(&mut url);
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/centreon/api/latest/monitoring/acknowledgements",
+            "an unfiltered listing should not have any query parameters"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_acknowledgements_parameters() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListAcknowledgements::builder()
+            .search(Search::equal("host_id", 14))
+            .sort_by(vec![SortBy::descending("entry_time")])
+            .build()?;
+        let mut url =
+            url::Url::parse("https://example.com/centreon/api/latest/monitoring/acknowledgements")?;
+        endpoint.parameters().add_to_url(&mut url);
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (
+                    "search".to_string(),
+                    r#"{"host_id":{"$eq":14}}"#.to_string()
+                ),
+                (
+                    "sort_by".to_string(),
+                    r#"{"entry_time":"DESC"}"#.to_string()
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_add_host_acknowledgement_endpoint() -> Result<(), Box<dyn Error>> {
+        let endpoint = AddHostAcknowledgement::builder()
+            .host_id(14)
+            .comment("Acknowledged by admin")
+            .is_notify_contacts(false)
+            .is_persistent_comment(true)
+            .is_sticky(true)
+            .with_services(true)
+            .build()?;
+        assert_eq!(endpoint.method(), Method::POST);
+        assert_eq!(endpoint.endpoint(), "monitoring/hosts/14/acknowledgements");
+        let (mime, data) = endpoint.body()?.ok_or("expected a request body")?;
+        assert_eq!(mime, "application/json");
+        let parsed: serde_json::Value = serde_json::from_slice(&data)?;
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "comment": "Acknowledged by admin",
+                "is_notify_contacts": false,
+                "is_persistent_comment": true,
+                "is_sticky": true,
+                "with_services": true
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_add_host_acknowledgement_minimal_body() -> Result<(), Box<dyn Error>> {
+        let endpoint = AddHostAcknowledgement::builder()
+            .host_id(14)
+            .comment("Acknowledged by admin")
+            .build()?;
+        let (_, data) = endpoint.body()?.ok_or("expected a request body")?;
+        let parsed: serde_json::Value = serde_json::from_slice(&data)?;
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "comment": "Acknowledged by admin"
+            }),
+            "unset flags should be left out of the body so the Centreon server-side defaults apply"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_add_host_acknowledgement_builder_missing_field_fails() {
+        let result = AddHostAcknowledgement::builder().host_id(14).build();
+        assert!(
+            matches!(result, Err(crate::Error::UninitializedFieldInBuilder(_))),
+            "building a host acknowledgement without a comment should fail"
+        );
+    }
+
+    #[test]
+    fn test_add_service_acknowledgement_endpoint() -> Result<(), Box<dyn Error>> {
+        let endpoint = AddServiceAcknowledgement::builder()
+            .host_id(14)
+            .service_id(31)
+            .comment("Acknowledged by admin")
+            .is_sticky(false)
+            .build()?;
+        assert_eq!(endpoint.method(), Method::POST);
+        assert_eq!(
+            endpoint.endpoint(),
+            "monitoring/hosts/14/services/31/acknowledgements"
+        );
+        let (mime, data) = endpoint.body()?.ok_or("expected a request body")?;
+        assert_eq!(mime, "application/json");
+        let parsed: serde_json::Value = serde_json::from_slice(&data)?;
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "comment": "Acknowledged by admin",
+                "is_sticky": false
+            })
+        );
+        Ok(())
+    }
+
+    /// a service acknowledgement based on the field examples of the
+    /// `Acknowledgement.Host`/`Acknowledgement.Service` schemas in the
+    /// Centreon OpenAPI spec (`centreon/doc/API/centreon-api.yaml`)
+    #[test]
+    fn test_parse_service_acknowledgement() -> Result<(), Box<dyn Error>> {
+        let parsed: Acknowledgement = serde_json::from_str(
+            r#"
+            {
+                "id": 34,
+                "author_id": 3,
+                "author_name": "admin",
+                "comment": "Acknowledged by admin",
+                "deletion_time": null,
+                "entry_time": "2024-01-15T09:30:00Z",
+                "host_id": 12,
+                "service_id": 5,
+                "poller_id": 1,
+                "is_notify_contacts": false,
+                "is_persistent_comment": true,
+                "is_sticky": true,
+                "state": 1
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            Acknowledgement {
+                id: 34,
+                host_id: 12,
+                service_id: Some(5),
+                poller_id: Some(1),
+                author_id: Some(3),
+                author_name: Some("admin".to_string()),
+                comment: Some("Acknowledged by admin".to_string()),
+                entry_time: Some(datetime!(2024-01-15 09:30:00 UTC)),
+                deletion_time: None,
+                is_notify_contacts: Some(false),
+                is_persistent_comment: Some(true),
+                is_sticky: Some(true),
+                state: Some(1),
+            }
+        );
+        Ok(())
+    }
+
+    /// a host acknowledgement with only the always-present fields, checking
+    /// that all the optional fields default correctly when their keys are
+    /// missing entirely
+    #[test]
+    fn test_parse_minimal_host_acknowledgement() -> Result<(), Box<dyn Error>> {
+        let parsed: Acknowledgement = serde_json::from_str(
+            r#"
+            {
+                "id": 34,
+                "host_id": 12
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            Acknowledgement {
+                id: 34,
+                host_id: 12,
+                service_id: None,
+                poller_id: None,
+                author_id: None,
+                author_name: None,
+                comment: None,
+                entry_time: None,
+                deletion_time: None,
+                is_notify_contacts: None,
+                is_persistent_comment: None,
+                is_sticky: None,
+                state: None,
             }
         );
         Ok(())
