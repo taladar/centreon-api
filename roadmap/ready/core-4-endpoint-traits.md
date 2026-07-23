@@ -2,7 +2,7 @@
 id: core-4
 title: Endpoint trait + marker traits + QueryParams port from redmine-api
 topic: core
-status: blocked
+status: ready
 blocked_by: [core-1]
 ---
 

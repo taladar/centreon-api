@@ -2,7 +2,7 @@
 id: query-2
 title: search/sort DSL Serialize to operator JSON + query params
 topic: query
-status: blocked
+status: ready
 blocked_by: [core-1]
 ---
 

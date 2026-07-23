@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 4 |
-| blocked | 19 |
+| ready | 5 |
+| blocked | 17 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 2 |
+| done | 3 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,9 +31,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`core-1`](ready/core-1-error-enum.md) | — | ready |
 | — | [`core-2`](ready/core-2-instance-config.md) | — | ready |
 | — | [`core-3`](ready/core-3-serde-helpers.md) | — | ready |
+| — | [`core-4`](ready/core-4-endpoint-traits.md) | — | ready |
+| — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
 
 ## ideas (5)
@@ -57,27 +58,31 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (4)
+## ready (5)
 
 ### core
 
-- [`core-1`](ready/core-1-error-enum.md) — error enum
 - [`core-2`](ready/core-2-instance-config.md) — CentreonInstance config +
   CentreonAuth + TOML loading
 - [`core-3`](ready/core-3-serde-helpers.md) — serde helpers (datetimes,
   empty-string-None, int-bool)
+- [`core-4`](ready/core-4-endpoint-traits.md) — Endpoint trait + marker traits +
+  QueryParams port from redmine-api (blocked by `core-1` (done))
+
+### query
+
+- [`query-2`](ready/query-2-search-dsl.md) — search/sort DSL Serialize to
+  operator JSON + query params (blocked by `core-1` (done))
 
 ### testing
 
 - [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
   for integration tests
 
-## blocked (19)
+## blocked (17)
 
 ### core
 
-- [`core-4`](blocked/core-4-endpoint-traits.md) — Endpoint trait + marker
-  traits + QueryParams port from redmine-api (blocked by `core-1`)
 - [`core-5`](blocked/core-5-clients.md) — Centreon + CentreonAsync clients,
   request choke point, json_response_body (blocked by `core-2`, `core-4`)
 
@@ -94,8 +99,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 - [`query-1`](blocked/query-1-pagination.md) — ResponsePage +
   json_response_body_page/all_pages + meta parsing (blocked by `core-5`)
-- [`query-2`](blocked/query-2-search-dsl.md) — search/sort DSL Serialize to
-  operator JSON + query params (blocked by `core-1`)
 - [`query-3`](blocked/query-3-all-pages-stream.md) — AllPages iterator +
   AllPagesAsync stream (blocked by `query-1`)
 
@@ -140,7 +143,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (2)
+## done (3)
 
 ### scaffold
 
@@ -148,3 +151,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   scaffold + init-git + remotes
 - [`scaffold-2`](done/scaffold-2-roadmap-scaffolding.md) — roadmap scaffolding +
   .gitattributes skipchecks
+
+### core
+
+- [`core-1`](done/core-1-error-enum.md) — error enum

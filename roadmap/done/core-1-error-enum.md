@@ -2,7 +2,7 @@
 id: core-1
 title: error enum
 topic: core
-status: ready
+status: done
 ---
 
 Single `thiserror` enum in `src/error.rs` modeled on the icinga2-api and
