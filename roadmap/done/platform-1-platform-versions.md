@@ -2,7 +2,7 @@
 id: platform-1
 title: platform versions endpoint (smoke test)
 topic: platform
-status: ready
+status: done
 blocked_by: [core-5]
 ---
 

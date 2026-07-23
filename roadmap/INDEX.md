@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 4 |
+| ready | 3 |
 | blocked | 11 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 10 |
+| done | 11 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,7 +31,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`platform-1`](ready/platform-1-platform-versions.md) | — | ready |
 | — | [`query-1`](ready/query-1-pagination.md) | — | ready |
 | — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
@@ -57,7 +56,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (4)
+## ready (3)
 
 ### query
 
@@ -65,11 +64,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   json_response_body_page/all_pages + meta parsing (blocked by `core-5` (done))
 - [`query-2`](ready/query-2-search-dsl.md) — search/sort DSL Serialize to
   operator JSON + query params (blocked by `core-1` (done))
-
-### platform
-
-- [`platform-1`](ready/platform-1-platform-versions.md) — platform versions
-  endpoint (smoke test) (blocked by `core-5` (done))
 
 ### testing
 
@@ -120,7 +114,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (10)
+## done (11)
 
 ### scaffold
 
@@ -149,3 +143,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   re-login-retry-once (blocked by `auth-1` (done))
 - [`auth-3`](done/auth-3-static-token.md) — static long-lived token support
   (blocked by `auth-2` (done))
+
+### platform
+
+- [`platform-1`](done/platform-1-platform-versions.md) — platform versions
+  endpoint (smoke test) (blocked by `core-5` (done))

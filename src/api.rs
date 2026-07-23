@@ -7,6 +7,7 @@
 //! actually talk to a Centreon instance
 
 pub mod auth;
+pub mod platform;
 
 use std::borrow::Cow;
 use std::str::from_utf8;
@@ -1601,6 +1602,33 @@ mod test {
                 auth_token: Some("static-token".to_string()),
             }],
             "a static token should be used without any login and a 401 should not be retried"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_platform_versions_end_to_end() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "200 OK",
+            body: r#"{"web": {"version": "22.04.0", "major": "22", "minor": "04", "fix": "0"}, "modules": {}, "widgets": {}}"#.to_string(),
+        }])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let versions: crate::api::platform::VersionsResponse =
+            client.json_response_body(&crate::api::platform::Versions)?;
+        assert_eq!(versions.web.version, "22.04.0");
+        assert_eq!(versions.web.major, "22");
+        assert_eq!(versions.web.minor, "04");
+        assert_eq!(versions.web.fix, "0");
+        assert!(versions.modules.is_empty(), "expected no modules");
+        assert!(versions.widgets.is_empty(), "expected no widgets");
+        assert_eq!(
+            join_test_server(server)?,
+            vec![RecordedRequest {
+                request_line: "GET /api/latest/platform/versions HTTP/1.1".to_string(),
+                auth_token: Some("static-token".to_string()),
+            }],
+            "the versions request should hit the platform/versions path with the auth token attached"
         );
         Ok(())
     }
