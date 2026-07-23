@@ -2,7 +2,7 @@
 id: query-3
 title: AllPages iterator + AllPagesAsync stream
 topic: query
-status: blocked
+status: ready
 blocked_by: [query-1]
 ---
 

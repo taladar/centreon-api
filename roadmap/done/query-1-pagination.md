@@ -2,7 +2,7 @@
 id: query-1
 title: ResponsePage + json_response_body_page/all_pages + meta parsing
 topic: query
-status: ready
+status: done
 blocked_by: [core-5]
 ---
 

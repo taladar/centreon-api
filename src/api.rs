@@ -232,6 +232,24 @@ pub trait NoPagination {}
 )]
 pub trait Pageable {}
 
+/// Return value of the paginating request methods, one page of results
+/// together with the pagination data Centreon returned in the `meta` object
+#[derive(Debug, Clone)]
+pub struct ResponsePage<T> {
+    /// the values in the `result` array, deserialized into a caller-provided
+    /// type
+    pub values: Vec<T>,
+    /// the 1-based page number this page is for
+    pub page: u64,
+    /// the page size limit used for this page
+    pub limit: u64,
+    /// the total number of values across all pages
+    pub total: u64,
+}
+
+/// the fixed page size used by the `json_response_body_all_pages` methods
+const ALL_PAGES_LIMIT: u64 = 100;
+
 /// the JSON body Centreon returns for API error responses
 #[derive(Debug, Clone, serde::Deserialize)]
 struct ApiErrorBody {
@@ -379,6 +397,55 @@ where
             Err(e.into())
         }
     }
+}
+
+/// extract a u64 pagination value from the `meta` object of a pageable
+/// response
+fn pagination_meta_u64(
+    meta: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<u64, crate::Error> {
+    meta.get(key)
+        .ok_or_else(|| crate::Error::PaginationKeyMissing(key.to_string()))?
+        .as_u64()
+        .ok_or_else(|| crate::Error::PaginationKeyHasWrongType(key.to_string()))
+}
+
+/// parse the `{"result": [...], "meta": {...}}` wrapper Centreon returns for
+/// pageable endpoints into a [ResponsePage]
+fn parse_pageable_response_body<R>(
+    status: reqwest::StatusCode,
+    response_body: &[u8],
+) -> Result<ResponsePage<R>, crate::Error>
+where
+    R: DeserializeOwned + std::fmt::Debug,
+{
+    if response_body.is_empty() {
+        return Err(crate::Error::EmptyResponseBody(status));
+    }
+    let wrapper: serde_json::Value = parse_json_response_body(response_body)?;
+    let Some(wrapper) = wrapper.as_object() else {
+        return Err(crate::Error::NonObjectResponseBody(status));
+    };
+    let meta = wrapper
+        .get("meta")
+        .ok_or_else(|| crate::Error::PaginationKeyMissing("meta".to_string()))?
+        .as_object()
+        .ok_or_else(|| crate::Error::PaginationKeyHasWrongType("meta".to_string()))?;
+    let page = pagination_meta_u64(meta, "page")?;
+    let limit = pagination_meta_u64(meta, "limit")?;
+    let total = pagination_meta_u64(meta, "total")?;
+    let values = wrapper
+        .get("result")
+        .ok_or_else(|| crate::Error::PaginationKeyMissing("result".to_string()))?;
+    let values: Vec<R> = serde_path_to_error::deserialize(values.clone())?;
+    tracing::trace!(%page, %limit, %total, "Parsed response page values:\n{values:#?}");
+    Ok(ResponsePage {
+        values,
+        page,
+        limit,
+        total,
+    })
 }
 
 /// the runtime client object for a Centreon instance (blocking variant)
@@ -624,6 +691,78 @@ impl Centreon {
         } else {
             parse_json_response_body(&response_body)
         }
+    }
+
+    /// use this to get a single page of the results of a paginating
+    /// endpoint, requesting the given 1-based page number with the given
+    /// page size limit
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the endpoint returns an error when creating
+    /// the request body, when the web request fails, when the Centreon API
+    /// returns an error response, when the pagination wrapper or one of its
+    /// keys is missing or has an unexpected type or when the values can not
+    /// be parsed as the result type
+    pub fn json_response_body_page<E, R>(
+        &self,
+        endpoint: &E,
+        page: u64,
+        limit: u64,
+    ) -> Result<ResponsePage<R>, crate::Error>
+    where
+        E: Endpoint + ReturnsJsonResponse + Pageable,
+        R: DeserializeOwned + std::fmt::Debug,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let mut parameters = endpoint.parameters();
+        parameters.push("page", page);
+        parameters.push("limit", limit);
+        let mime_type_and_body = endpoint.body()?;
+        let (status, response_body) = self.rest(method, &path, parameters, mime_type_and_body)?;
+        parse_pageable_response_body(status, &response_body)
+    }
+
+    /// use this to get the complete results of a paginating endpoint,
+    /// requesting consecutive pages of `ALL_PAGES_LIMIT` (100) values each until
+    /// the total reported by Centreon has been fetched
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the endpoint returns an error when creating
+    /// the request body, when any of the web requests fails, when the Centreon
+    /// API returns an error response, when the pagination wrapper or one of
+    /// its keys is missing or has an unexpected type or when the values can
+    /// not be parsed as the result type
+    pub fn json_response_body_all_pages<E, R>(&self, endpoint: &E) -> Result<Vec<R>, crate::Error>
+    where
+        E: Endpoint + ReturnsJsonResponse + Pageable,
+        R: DeserializeOwned + std::fmt::Debug,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let mut page: u64 = 1;
+        let mut total_results = vec![];
+        loop {
+            let mut parameters = endpoint.parameters();
+            parameters.push("page", page);
+            parameters.push("limit", ALL_PAGES_LIMIT);
+            let mime_type_and_body = endpoint.body()?;
+            let (status, response_body) =
+                self.rest(method.clone(), &path, parameters, mime_type_and_body)?;
+            let response_page: ResponsePage<R> =
+                parse_pageable_response_body(status, &response_body)?;
+            total_results.extend(response_page.values);
+            // deliberately use the requested page number and limit, not the
+            // values echoed in the response meta, so a server echoing
+            // unexpected values can not cause an endless loop
+            if page.saturating_mul(ALL_PAGES_LIMIT) >= response_page.total {
+                break;
+            }
+            page = page.saturating_add(1);
+        }
+        Ok(total_results)
     }
 
     /// single-attempt variant of [Self::json_response_body] that attaches
@@ -980,6 +1119,92 @@ impl CentreonAsync {
         }
     }
 
+    /// use this to get a single page of the results of a paginating
+    /// endpoint, requesting the given 1-based page number with the given
+    /// page size limit
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the endpoint returns an error when creating
+    /// the request body, when the web request fails, when the Centreon API
+    /// returns an error response, when the pagination wrapper or one of its
+    /// keys is missing or has an unexpected type or when the values can not
+    /// be parsed as the result type
+    #[expect(
+        clippy::future_not_send,
+        reason = "Endpoint implementations are not required to be Sync; callers that need a Send future can add their own bounds"
+    )]
+    pub async fn json_response_body_page<E, R>(
+        &self,
+        endpoint: &E,
+        page: u64,
+        limit: u64,
+    ) -> Result<ResponsePage<R>, crate::Error>
+    where
+        E: Endpoint + ReturnsJsonResponse + Pageable,
+        R: DeserializeOwned + std::fmt::Debug,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let mut parameters = endpoint.parameters();
+        parameters.push("page", page);
+        parameters.push("limit", limit);
+        let mime_type_and_body = endpoint.body()?;
+        let (status, response_body) = self
+            .rest(method, &path, parameters, mime_type_and_body)
+            .await?;
+        parse_pageable_response_body(status, &response_body)
+    }
+
+    /// use this to get the complete results of a paginating endpoint,
+    /// requesting consecutive pages of `ALL_PAGES_LIMIT` (100) values each until
+    /// the total reported by Centreon has been fetched
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the endpoint returns an error when creating
+    /// the request body, when any of the web requests fails, when the Centreon
+    /// API returns an error response, when the pagination wrapper or one of
+    /// its keys is missing or has an unexpected type or when the values can
+    /// not be parsed as the result type
+    #[expect(
+        clippy::future_not_send,
+        reason = "Endpoint implementations are not required to be Sync; callers that need a Send future can add their own bounds"
+    )]
+    pub async fn json_response_body_all_pages<E, R>(
+        &self,
+        endpoint: &E,
+    ) -> Result<Vec<R>, crate::Error>
+    where
+        E: Endpoint + ReturnsJsonResponse + Pageable,
+        R: DeserializeOwned + std::fmt::Debug,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let mut page: u64 = 1;
+        let mut total_results = vec![];
+        loop {
+            let mut parameters = endpoint.parameters();
+            parameters.push("page", page);
+            parameters.push("limit", ALL_PAGES_LIMIT);
+            let mime_type_and_body = endpoint.body()?;
+            let (status, response_body) = self
+                .rest(method.clone(), &path, parameters, mime_type_and_body)
+                .await?;
+            let response_page: ResponsePage<R> =
+                parse_pageable_response_body(status, &response_body)?;
+            total_results.extend(response_page.values);
+            // deliberately use the requested page number and limit, not the
+            // values echoed in the response meta, so a server echoing
+            // unexpected values can not cause an endless loop
+            if page.saturating_mul(ALL_PAGES_LIMIT) >= response_page.total {
+                break;
+            }
+            page = page.saturating_add(1);
+        }
+        Ok(total_results)
+    }
+
     /// single-attempt variant of [Self::json_response_body] that attaches
     /// the given session token (if any) instead of consulting the token
     /// cache and never logs in or retries, used by [Self::login] and
@@ -1105,6 +1330,23 @@ mod test {
 
     impl super::ReturnsJsonResponse for DummyEndpoint {}
     impl super::NoPagination for DummyEndpoint {}
+
+    /// a dummy pageable endpoint to test the paginating client methods
+    #[derive(Debug)]
+    struct PageableDummyEndpoint;
+
+    impl Endpoint for PageableDummyEndpoint {
+        fn method(&self) -> Method {
+            Method::GET
+        }
+
+        fn endpoint(&self) -> Cow<'static, str> {
+            "monitoring/hosts".into()
+        }
+    }
+
+    impl super::ReturnsJsonResponse for PageableDummyEndpoint {}
+    impl super::Pageable for PageableDummyEndpoint {}
 
     /// how long the canned test HTTP server keeps waiting for the next
     /// request before it gives up
@@ -1811,6 +2053,231 @@ mod test {
         assert!(
             endpoint.body()?.is_none(),
             "default body should be empty and not an error"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_pageable_response_body() -> Result<(), Box<dyn Error>> {
+        let body = br#"{"result": [1, 2, 3], "meta": {"page": 2, "limit": 10, "search": {}, "sort_by": {}, "total": 23}}"#;
+        let page: super::ResponsePage<u64> =
+            super::parse_pageable_response_body(reqwest::StatusCode::OK, body)?;
+        assert_eq!(page.values, vec![1, 2, 3]);
+        assert_eq!(page.page, 2);
+        assert_eq!(page.limit, 10);
+        assert_eq!(page.total, 23);
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_pageable_response_body_empty_body() -> Result<(), Box<dyn Error>> {
+        let result: Result<super::ResponsePage<u64>, _> =
+            super::parse_pageable_response_body(reqwest::StatusCode::OK, b"");
+        match result {
+            Err(crate::Error::EmptyResponseBody(status)) => {
+                assert_eq!(status, reqwest::StatusCode::OK);
+            }
+            other => return Err(format!("expected EmptyResponseBody, got {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_pageable_response_body_non_object() -> Result<(), Box<dyn Error>> {
+        let result: Result<super::ResponsePage<u64>, _> =
+            super::parse_pageable_response_body(reqwest::StatusCode::OK, b"[1, 2, 3]");
+        match result {
+            Err(crate::Error::NonObjectResponseBody(status)) => {
+                assert_eq!(status, reqwest::StatusCode::OK);
+            }
+            other => return Err(format!("expected NonObjectResponseBody, got {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_pageable_response_body_missing_keys() -> Result<(), Box<dyn Error>> {
+        for (body, expected_key) in [
+            (br#"{"result": [1, 2, 3]}"#.as_slice(), "meta"),
+            (
+                br#"{"result": [], "meta": {"limit": 10, "total": 0}}"#.as_slice(),
+                "page",
+            ),
+            (
+                br#"{"result": [], "meta": {"page": 1, "total": 0}}"#.as_slice(),
+                "limit",
+            ),
+            (
+                br#"{"result": [], "meta": {"page": 1, "limit": 10}}"#.as_slice(),
+                "total",
+            ),
+            (
+                br#"{"meta": {"page": 1, "limit": 10, "total": 0}}"#.as_slice(),
+                "result",
+            ),
+        ] {
+            let result: Result<super::ResponsePage<u64>, _> =
+                super::parse_pageable_response_body(reqwest::StatusCode::OK, body);
+            match result {
+                Err(crate::Error::PaginationKeyMissing(key)) => {
+                    assert_eq!(key, expected_key);
+                }
+                other => {
+                    return Err(format!(
+                        "expected PaginationKeyMissing({expected_key}), got {other:?}"
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_pageable_response_body_wrong_key_types() -> Result<(), Box<dyn Error>> {
+        for (body, expected_key) in [
+            (br#"{"result": [], "meta": [1, 2, 3]}"#.as_slice(), "meta"),
+            (
+                br#"{"result": [], "meta": {"page": "1", "limit": 10, "total": 0}}"#.as_slice(),
+                "page",
+            ),
+            (
+                br#"{"result": [], "meta": {"page": 1, "limit": 10, "total": -1}}"#.as_slice(),
+                "total",
+            ),
+        ] {
+            let result: Result<super::ResponsePage<u64>, _> =
+                super::parse_pageable_response_body(reqwest::StatusCode::OK, body);
+            match result {
+                Err(crate::Error::PaginationKeyHasWrongType(key)) => {
+                    assert_eq!(key, expected_key);
+                }
+                other => {
+                    return Err(format!(
+                        "expected PaginationKeyHasWrongType({expected_key}), got {other:?}"
+                    )
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_json_response_body_page() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "200 OK",
+            body: r#"{"result": [1, 2], "meta": {"page": 2, "limit": 2, "search": {}, "sort_by": {}, "total": 5}}"#.to_string(),
+        }])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let page: super::ResponsePage<u64> =
+            client.json_response_body_page(&PageableDummyEndpoint, 2, 2)?;
+        assert_eq!(page.values, vec![1, 2]);
+        assert_eq!(page.page, 2);
+        assert_eq!(page.limit, 2);
+        assert_eq!(page.total, 5);
+        assert_eq!(
+            join_test_server(server)?,
+            vec![RecordedRequest {
+                request_line: "GET /api/latest/monitoring/hosts?page=2&limit=2 HTTP/1.1"
+                    .to_string(),
+                auth_token: Some("static-token".to_string()),
+            }],
+            "the page request should carry the 1-based page and limit query parameters"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_json_response_body_all_pages() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [1, 2], "meta": {"page": 1, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [3, 4], "meta": {"page": 2, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [5], "meta": {"page": 3, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+        ])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let values: Vec<u64> = client.json_response_body_all_pages(&PageableDummyEndpoint)?;
+        assert_eq!(values, vec![1, 2, 3, 4, 5]);
+        assert_eq!(
+            join_test_server(server)?
+                .iter()
+                .map(|r| r.request_line.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                "GET /api/latest/monitoring/hosts?page=1&limit=100 HTTP/1.1".to_string(),
+                "GET /api/latest/monitoring/hosts?page=2&limit=100 HTTP/1.1".to_string(),
+                "GET /api/latest/monitoring/hosts?page=3&limit=100 HTTP/1.1".to_string(),
+            ],
+            "all pages should be requested with consecutive 1-based page numbers until the total is reached"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_json_response_body_all_pages_single_page() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "200 OK",
+            body: r#"{"result": [1, 2, 3], "meta": {"page": 1, "limit": 100, "search": {}, "sort_by": {}, "total": 3}}"#.to_string(),
+        }])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let values: Vec<u64> = client.json_response_body_all_pages(&PageableDummyEndpoint)?;
+        assert_eq!(values, vec![1, 2, 3]);
+        assert_eq!(
+            join_test_server(server)?.len(),
+            1,
+            "a total smaller than the page size should be fetched with a single request"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_async_json_response_body_page_and_all_pages() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [1], "meta": {"page": 1, "limit": 1, "search": {}, "sort_by": {}, "total": 2}}"#.to_string(),
+            },
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [1, 2], "meta": {"page": 1, "limit": 100, "search": {}, "sort_by": {}, "total": 2}}"#.to_string(),
+            },
+        ])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::CentreonAsync::from_instance_config(&config)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let page: super::ResponsePage<u64> =
+            runtime.block_on(client.json_response_body_page(&PageableDummyEndpoint, 1, 1))?;
+        assert_eq!(page.values, vec![1]);
+        assert_eq!(page.page, 1);
+        assert_eq!(page.limit, 1);
+        assert_eq!(page.total, 2);
+        let values: Vec<u64> =
+            runtime.block_on(client.json_response_body_all_pages(&PageableDummyEndpoint))?;
+        assert_eq!(values, vec![1, 2]);
+        assert_eq!(
+            join_test_server(server)?
+                .iter()
+                .map(|r| r.request_line.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                "GET /api/latest/monitoring/hosts?page=1&limit=1 HTTP/1.1".to_string(),
+                "GET /api/latest/monitoring/hosts?page=1&limit=100 HTTP/1.1".to_string(),
+            ],
+            "the async paginating methods should send the same requests as the blocking ones"
         );
         Ok(())
     }

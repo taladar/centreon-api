@@ -13,10 +13,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | --- | --- |
 | ideas | 5 |
 | ready | 3 |
-| blocked | 11 |
+| blocked | 10 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 11 |
+| done | 12 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,8 +31,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`query-1`](ready/query-1-pagination.md) | — | ready |
 | — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
+| — | [`query-3`](ready/query-3-all-pages-stream.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
 
 ## ideas (5)
@@ -60,27 +60,22 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 ### query
 
-- [`query-1`](ready/query-1-pagination.md) — ResponsePage +
-  json_response_body_page/all_pages + meta parsing (blocked by `core-5` (done))
 - [`query-2`](ready/query-2-search-dsl.md) — search/sort DSL Serialize to
   operator JSON + query params (blocked by `core-1` (done))
+- [`query-3`](ready/query-3-all-pages-stream.md) — AllPages iterator +
+  AllPagesAsync stream (blocked by `query-1` (done))
 
 ### testing
 
 - [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
   for integration tests
 
-## blocked (11)
-
-### query
-
-- [`query-3`](blocked/query-3-all-pages-stream.md) — AllPages iterator +
-  AllPagesAsync stream (blocked by `query-1`)
+## blocked (10)
 
 ### monitoring
 
 - [`monitoring-1`](blocked/monitoring-1-resources-listing.md) —
-  monitoring/resources listing (blocked by `query-1`, `query-2`, `auth-2`
+  monitoring/resources listing (blocked by `query-1` (done), `query-2`, `auth-2`
   (done))
 - [`monitoring-2`](blocked/monitoring-2-acknowledgements.md) — acknowledgements
   (list + create host/service) (blocked by `monitoring-1`)
@@ -90,7 +85,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 ### config
 
 - [`config-1`](blocked/config-1-config-hosts-read.md) — configuration hosts read
-  (blocked by `query-1`, `query-2`, `auth-2` (done))
+  (blocked by `query-1` (done), `query-2`, `auth-2` (done))
 - [`config-2`](blocked/config-2-config-groups-read.md) — host groups + service
   groups read (blocked by `config-1`)
 - [`config-3`](blocked/config-3-config-services-read.md) — services read
@@ -114,7 +109,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (11)
+## done (12)
 
 ### scaffold
 
@@ -143,6 +138,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   re-login-retry-once (blocked by `auth-1` (done))
 - [`auth-3`](done/auth-3-static-token.md) — static long-lived token support
   (blocked by `auth-2` (done))
+
+### query
+
+- [`query-1`](done/query-1-pagination.md) — ResponsePage +
+  json_response_body_page/all_pages + meta parsing (blocked by `core-5` (done))
 
 ### platform
 
