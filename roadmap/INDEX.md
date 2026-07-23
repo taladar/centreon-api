@@ -13,10 +13,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | --- | --- |
 | ideas | 5 |
 | ready | 3 |
-| blocked | 17 |
+| blocked | 16 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 5 |
+| done | 6 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,7 +31,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`core-4`](ready/core-4-endpoint-traits.md) | — | ready |
+| — | [`core-5`](ready/core-5-clients.md) | — | ready |
 | — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
 
@@ -60,8 +60,9 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 ### core
 
-- [`core-4`](ready/core-4-endpoint-traits.md) — Endpoint trait + marker traits +
-  QueryParams port from redmine-api (blocked by `core-1` (done))
+- [`core-5`](ready/core-5-clients.md) — Centreon + CentreonAsync clients,
+  request choke point, json_response_body (blocked by `core-2` (done), `core-4`
+  (done))
 
 ### query
 
@@ -73,12 +74,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
   for integration tests
 
-## blocked (17)
-
-### core
-
-- [`core-5`](blocked/core-5-clients.md) — Centreon + CentreonAsync clients,
-  request choke point, json_response_body (blocked by `core-2` (done), `core-4`)
+## blocked (16)
 
 ### auth
 
@@ -137,7 +133,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (5)
+## done (6)
 
 ### scaffold
 
@@ -153,3 +149,5 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   CentreonAuth + TOML loading
 - [`core-3`](done/core-3-serde-helpers.md) — serde helpers (datetimes,
   empty-string-None, int-bool)
+- [`core-4`](done/core-4-endpoint-traits.md) — Endpoint trait + marker traits +
+  QueryParams port from redmine-api (blocked by `core-1` (done))
