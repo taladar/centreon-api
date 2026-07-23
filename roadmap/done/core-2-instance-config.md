@@ -2,7 +2,7 @@
 id: core-2
 title: CentreonInstance config + CentreonAuth + TOML loading
 topic: core
-status: ready
+status: done
 ---
 
 `src/config.rs`: `CentreonInstance { url, api_version: Option<String>,

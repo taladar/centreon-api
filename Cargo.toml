@@ -19,7 +19,9 @@ exclude = [".env", "tarpaulin-report.html", "tarpaulin-report.json"]
 
 [dependencies]
 derive_builder = { version = "0.20.2" }
+fs-err = { version = "3.3.0" }
 reqwest = { version = "0.13.4", features = ["json"] }
+serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150" }
 serde_path_to_error = { version = "0.1.20" }
 thiserror = { version = "2.0.19" }
