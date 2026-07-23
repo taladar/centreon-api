@@ -7,6 +7,7 @@
 //! actually talk to a Centreon instance
 
 pub mod auth;
+pub mod configuration;
 pub mod monitoring;
 pub mod platform;
 

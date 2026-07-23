@@ -2,7 +2,7 @@
 id: config-2
 title: host groups + service groups read
 topic: config
-status: blocked
+status: ready
 blocked_by: [config-1]
 ---
 
