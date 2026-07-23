@@ -765,6 +765,26 @@ impl Centreon {
         Ok(total_results)
     }
 
+    /// use this to consume the complete results of a paginating endpoint
+    /// lazily as an [Iterator], requesting consecutive pages of
+    /// `ALL_PAGES_LIMIT` (100) values each on demand as the iterator is
+    /// advanced
+    ///
+    /// errors are yielded as [Err] items; after an [Err] item the iterator
+    /// can be advanced again to retry the failed page request
+    pub const fn json_response_body_all_pages_iter<'a, 'e, 'i, E, R>(
+        &'a self,
+        endpoint: &'e E,
+    ) -> AllPages<'i, E, R>
+    where
+        E: Endpoint + ReturnsJsonResponse + Pageable,
+        R: DeserializeOwned + std::fmt::Debug,
+        'a: 'i,
+        'e: 'i,
+    {
+        AllPages::new(self, endpoint)
+    }
+
     /// single-attempt variant of [Self::json_response_body] that attaches
     /// the given session token (if any) instead of consulting the token
     /// cache and never logs in or retries, used by [Self::login] and
@@ -1205,6 +1225,29 @@ impl CentreonAsync {
         Ok(total_results)
     }
 
+    /// use this to consume the complete results of a paginating endpoint
+    /// lazily as an async [Stream](futures::stream::Stream), requesting
+    /// consecutive pages of `ALL_PAGES_LIMIT` (100) values each on demand as
+    /// the stream is polled
+    ///
+    /// the endpoint parameter accepts both `&E` (cloning the endpoint into
+    /// the stream) and an [`Arc<E>`](std::sync::Arc) (shared with the stream)
+    /// since the stream has to own the endpoint to be independent of the
+    /// caller's lifetime
+    ///
+    /// errors are yielded as [Err] items; after an [Err] item the stream can
+    /// be polled again to retry the failed page request
+    pub fn json_response_body_all_pages_stream<E, R>(
+        &self,
+        endpoint: impl EndpointParameter<E>,
+    ) -> AllPagesAsync<E, R>
+    where
+        E: Endpoint + ReturnsJsonResponse + Pageable + 'static,
+        R: DeserializeOwned + std::fmt::Debug + 'static,
+    {
+        AllPagesAsync::new(self.clone(), endpoint.into_arc())
+    }
+
     /// single-attempt variant of [Self::json_response_body] that attaches
     /// the given session token (if any) instead of consulting the token
     /// cache and never logs in or retries, used by [Self::login] and
@@ -1305,6 +1348,271 @@ impl CentreonAsync {
     }
 }
 
+/// an [Iterator] lazily yielding all values of a pageable endpoint,
+/// fetching consecutive pages of `ALL_PAGES_LIMIT` (100) values on demand,
+/// created by [Centreon::json_response_body_all_pages_iter]
+#[derive(Debug)]
+pub struct AllPages<'i, E, R> {
+    /// the client used to fetch the pages
+    client: &'i Centreon,
+    /// the endpoint to request values from
+    endpoint: &'i E,
+    /// the 1-based page number to fetch next
+    page: u64,
+    /// the total number of values across all pages as reported by the last
+    /// fetched page, [None] before the first page has been fetched
+    total: Option<u64>,
+    /// the number of values already yielded
+    yielded: u64,
+    /// true once the page satisfying the reported total has been fetched
+    /// and no further requests should be made
+    finished: bool,
+    /// the values of the last fetched page that have not been consumed
+    /// yet, in reverse order so [Vec::pop] yields them in the original order
+    reversed_rest: Vec<R>,
+}
+
+impl<'i, E, R> AllPages<'i, E, R> {
+    /// create a new [AllPages] iterator starting at the first page
+    pub const fn new(client: &'i Centreon, endpoint: &'i E) -> Self {
+        Self {
+            client,
+            endpoint,
+            page: 1,
+            total: None,
+            yielded: 0,
+            finished: false,
+            reversed_rest: Vec::new(),
+        }
+    }
+}
+
+impl<E, R> Iterator for AllPages<'_, E, R>
+where
+    E: Endpoint + ReturnsJsonResponse + Pageable,
+    R: DeserializeOwned + std::fmt::Debug,
+{
+    type Item = Result<R, crate::Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(next) = self.reversed_rest.pop() {
+            self.yielded = self.yielded.saturating_add(1);
+            return Some(Ok(next));
+        }
+        if self.finished {
+            return None;
+        }
+        match self
+            .client
+            .json_response_body_page(self.endpoint, self.page, ALL_PAGES_LIMIT)
+        {
+            Err(e) => Some(Err(e)),
+            Ok(response_page) => {
+                self.total = Some(response_page.total);
+                // deliberately use the requested page number and limit, not
+                // the values echoed in the response meta, so a server echoing
+                // unexpected values can not cause an endless loop
+                if self.page.saturating_mul(ALL_PAGES_LIMIT) >= response_page.total {
+                    self.finished = true;
+                }
+                self.page = self.page.saturating_add(1);
+                self.reversed_rest = response_page.values;
+                self.reversed_rest.reverse();
+                if let Some(next) = self.reversed_rest.pop() {
+                    self.yielded = self.yielded.saturating_add(1);
+                    Some(Ok(next))
+                } else {
+                    // an empty page means there is nothing more to yield
+                    // even if the reported total claims otherwise
+                    self.finished = true;
+                    None
+                }
+            }
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if let Some(total) = self.total {
+            (
+                self.reversed_rest.len(),
+                usize::try_from(total.saturating_sub(self.yielded)).ok(),
+            )
+        } else {
+            (0, None)
+        }
+    }
+}
+
+/// the boxed future type used by [AllPagesAsync] while it is fetching the
+/// next page
+type PageFuture<R> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<ResponsePage<R>, crate::Error>>>>;
+
+/// an async [Stream](futures::stream::Stream) lazily yielding all values of
+/// a pageable endpoint, fetching consecutive pages of `ALL_PAGES_LIMIT`
+/// (100) values on demand, created by
+/// [CentreonAsync::json_response_body_all_pages_stream]
+pub struct AllPagesAsync<E, R> {
+    /// the future currently fetching the next page, if any
+    inner: Option<PageFuture<R>>,
+    /// the client used to fetch the pages
+    client: CentreonAsync,
+    /// the endpoint to request values from
+    endpoint: std::sync::Arc<E>,
+    /// the 1-based page number to fetch next
+    page: u64,
+    /// the total number of values across all pages as reported by the last
+    /// fetched page, [None] before the first page has been fetched
+    total: Option<u64>,
+    /// the number of values already yielded
+    yielded: u64,
+    /// true once the page satisfying the reported total has been fetched
+    /// and no further requests should be made
+    finished: bool,
+    /// the values of the last fetched page that have not been consumed
+    /// yet, in reverse order so [Vec::pop] yields them in the original order
+    reversed_rest: Vec<R>,
+}
+
+// none of the fields are structurally pinned (the in-flight page future is
+// behind its own Pin<Box<...>> which upholds its pinning guarantees), so the
+// stream itself can safely be Unpin regardless of E and R
+impl<E, R> Unpin for AllPagesAsync<E, R> {}
+
+impl<E, R> std::fmt::Debug for AllPagesAsync<E, R>
+where
+    E: std::fmt::Debug,
+    R: std::fmt::Debug,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AllPagesAsync")
+            .field("client", &self.client)
+            .field("endpoint", &self.endpoint)
+            .field("page", &self.page)
+            .field("total", &self.total)
+            .field("yielded", &self.yielded)
+            .field("finished", &self.finished)
+            .field("reversed_rest", &self.reversed_rest)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<E, R> AllPagesAsync<E, R> {
+    /// create a new [AllPagesAsync] stream starting at the first page
+    pub fn new(client: CentreonAsync, endpoint: std::sync::Arc<E>) -> Self {
+        Self {
+            inner: None,
+            client,
+            endpoint,
+            page: 1,
+            total: None,
+            yielded: 0,
+            finished: false,
+            reversed_rest: Vec::new(),
+        }
+    }
+}
+
+impl<E, R> futures::stream::Stream for AllPagesAsync<E, R>
+where
+    E: Endpoint + ReturnsJsonResponse + Pageable + 'static,
+    R: DeserializeOwned + std::fmt::Debug + 'static,
+{
+    type Item = Result<R, crate::Error>;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        loop {
+            if let Some(inner) = this.inner.as_mut() {
+                match inner.as_mut().poll(cx) {
+                    std::task::Poll::Pending => return std::task::Poll::Pending,
+                    std::task::Poll::Ready(result) => {
+                        this.inner = None;
+                        match result {
+                            Err(e) => return std::task::Poll::Ready(Some(Err(e))),
+                            Ok(response_page) => {
+                                this.total = Some(response_page.total);
+                                // deliberately use the requested page number
+                                // and limit, not the values echoed in the
+                                // response meta, so a server echoing
+                                // unexpected values can not cause an endless
+                                // loop
+                                if this.page.saturating_mul(ALL_PAGES_LIMIT) >= response_page.total
+                                {
+                                    this.finished = true;
+                                }
+                                this.page = this.page.saturating_add(1);
+                                this.reversed_rest = response_page.values;
+                                this.reversed_rest.reverse();
+                                if this.reversed_rest.is_empty() {
+                                    // an empty page means there is nothing
+                                    // more to yield even if the reported
+                                    // total claims otherwise
+                                    this.finished = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(next) = this.reversed_rest.pop() {
+                this.yielded = this.yielded.saturating_add(1);
+                return std::task::Poll::Ready(Some(Ok(next)));
+            }
+            if this.finished {
+                return std::task::Poll::Ready(None);
+            }
+            let client = this.client.clone();
+            let endpoint = std::sync::Arc::clone(&this.endpoint);
+            let page = this.page;
+            this.inner = Some(Box::pin(async move {
+                client
+                    .json_response_body_page(&*endpoint, page, ALL_PAGES_LIMIT)
+                    .await
+            }));
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if let Some(total) = self.total {
+            (
+                self.reversed_rest.len(),
+                usize::try_from(total.saturating_sub(self.yielded)).ok(),
+            )
+        } else {
+            (0, None)
+        }
+    }
+}
+
+/// a trait to allow both `&E` and [`Arc<E>`](std::sync::Arc) as the endpoint
+/// parameter of [CentreonAsync::json_response_body_all_pages_stream]
+///
+/// [Into] can not be used for this because it would treat the `&E` as the
+/// value `E` itself and conflict with the other trait bounds
+pub trait EndpointParameter<E> {
+    /// convert the endpoint parameter into an [`Arc<E>`](std::sync::Arc)
+    fn into_arc(self) -> std::sync::Arc<E>;
+}
+
+impl<E> EndpointParameter<E> for &E
+where
+    E: Clone,
+{
+    fn into_arc(self) -> std::sync::Arc<E> {
+        std::sync::Arc::new(self.clone())
+    }
+}
+
+impl<E> EndpointParameter<E> for std::sync::Arc<E> {
+    fn into_arc(self) -> Self {
+        self
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::{Endpoint, ParamValue as _, QueryParams};
@@ -1332,7 +1640,7 @@ mod test {
     impl super::NoPagination for DummyEndpoint {}
 
     /// a dummy pageable endpoint to test the paginating client methods
-    #[derive(Debug)]
+    #[derive(Debug, Clone)]
     struct PageableDummyEndpoint;
 
     impl Endpoint for PageableDummyEndpoint {
@@ -2238,6 +2546,196 @@ mod test {
             join_test_server(server)?.len(),
             1,
             "a total smaller than the page size should be fetched with a single request"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_json_response_body_all_pages_iter() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [1, 2], "meta": {"page": 1, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [3, 4], "meta": {"page": 2, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [5], "meta": {"page": 3, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+        ])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let endpoint = PageableDummyEndpoint;
+        let mut iter = client.json_response_body_all_pages_iter::<_, u64>(&endpoint);
+        assert_eq!(
+            iter.size_hint(),
+            (0, None),
+            "before the first fetch neither bound of the size hint is known"
+        );
+        match iter.next() {
+            Some(Ok(first)) => assert_eq!(first, 1, "the first value should be yielded first"),
+            other => return Err(format!("expected Some(Ok(1)), got {other:?}").into()),
+        }
+        assert_eq!(
+            iter.size_hint(),
+            (1, Some(204)),
+            "after the first fetch the lower bound should be the buffered values and the upper bound the best-effort remainder of the reported total"
+        );
+        let values = iter.collect::<Result<Vec<u64>, _>>()?;
+        assert_eq!(values, vec![2, 3, 4, 5]);
+        assert_eq!(
+            join_test_server(server)?
+                .iter()
+                .map(|r| r.request_line.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                "GET /api/latest/monitoring/hosts?page=1&limit=100 HTTP/1.1".to_string(),
+                "GET /api/latest/monitoring/hosts?page=2&limit=100 HTTP/1.1".to_string(),
+                "GET /api/latest/monitoring/hosts?page=3&limit=100 HTTP/1.1".to_string(),
+            ],
+            "the iterator should request consecutive 1-based pages lazily until the total is reached"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_all_pages_iter_stops_after_empty_page() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "200 OK",
+            body: r#"{"result": [], "meta": {"page": 1, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+        }])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let endpoint = PageableDummyEndpoint;
+        let values = client
+            .json_response_body_all_pages_iter::<_, u64>(&endpoint)
+            .collect::<Result<Vec<u64>, _>>()?;
+        assert_eq!(values, Vec::<u64>::new());
+        assert_eq!(
+            join_test_server(server)?.len(),
+            1,
+            "an empty page should end the iteration even if the reported total claims more values"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_all_pages_iter_yields_error_items() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "500 Internal Server Error",
+            body: r#"{"code": 500, "message": "Internal server error"}"#.to_string(),
+        }])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let endpoint = PageableDummyEndpoint;
+        let mut iter = client.json_response_body_all_pages_iter::<_, u64>(&endpoint);
+        match iter.next() {
+            Some(Err(crate::Error::ApiError { status, .. })) => {
+                assert_eq!(status, reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            other => return Err(format!("expected Some(Err(ApiError)), got {other:?}").into()),
+        }
+        assert_eq!(
+            join_test_server(server)?.len(),
+            1,
+            "the error should come from a single failed page request"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_async_json_response_body_all_pages_stream() -> Result<(), Box<dyn Error>> {
+        use futures::stream::StreamExt as _;
+        let (url, server) = spawn_test_server(vec![
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [1, 2], "meta": {"page": 1, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [3, 4], "meta": {"page": 2, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": [5], "meta": {"page": 3, "limit": 100, "search": {}, "sort_by": {}, "total": 205}}"#.to_string(),
+            },
+        ])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::CentreonAsync::from_instance_config(&config)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let stream = client.json_response_body_all_pages_stream::<_, u64>(&PageableDummyEndpoint);
+        let values = runtime.block_on(stream.collect::<Vec<_>>());
+        let values = values.into_iter().collect::<Result<Vec<u64>, _>>()?;
+        assert_eq!(values, vec![1, 2, 3, 4, 5]);
+        assert_eq!(
+            join_test_server(server)?
+                .iter()
+                .map(|r| r.request_line.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                "GET /api/latest/monitoring/hosts?page=1&limit=100 HTTP/1.1".to_string(),
+                "GET /api/latest/monitoring/hosts?page=2&limit=100 HTTP/1.1".to_string(),
+                "GET /api/latest/monitoring/hosts?page=3&limit=100 HTTP/1.1".to_string(),
+            ],
+            "the stream should request consecutive 1-based pages lazily until the total is reached"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_async_all_pages_stream_accepts_arc_endpoint() -> Result<(), Box<dyn Error>> {
+        use futures::stream::StreamExt as _;
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "200 OK",
+            body: r#"{"result": [1, 2, 3], "meta": {"page": 1, "limit": 100, "search": {}, "sort_by": {}, "total": 3}}"#.to_string(),
+        }])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::CentreonAsync::from_instance_config(&config)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let endpoint = std::sync::Arc::new(PageableDummyEndpoint);
+        let stream = client.json_response_body_all_pages_stream::<_, u64>(endpoint);
+        let values = runtime.block_on(stream.collect::<Vec<_>>());
+        let values = values.into_iter().collect::<Result<Vec<u64>, _>>()?;
+        assert_eq!(values, vec![1, 2, 3]);
+        assert_eq!(
+            join_test_server(server)?.len(),
+            1,
+            "a total smaller than the page size should be fetched with a single request"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_async_all_pages_stream_yields_error_items() -> Result<(), Box<dyn Error>> {
+        use futures::stream::StreamExt as _;
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "500 Internal Server Error",
+            body: r#"{"code": 500, "message": "Internal server error"}"#.to_string(),
+        }])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::CentreonAsync::from_instance_config(&config)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let mut stream =
+            client.json_response_body_all_pages_stream::<_, u64>(&PageableDummyEndpoint);
+        match runtime.block_on(stream.next()) {
+            Some(Err(crate::Error::ApiError { status, .. })) => {
+                assert_eq!(status, reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            other => return Err(format!("expected Some(Err(ApiError)), got {other:?}").into()),
+        }
+        assert_eq!(
+            join_test_server(server)?.len(),
+            1,
+            "the error should come from a single failed page request"
         );
         Ok(())
     }

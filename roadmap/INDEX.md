@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 5 |
+| ready | 4 |
 | blocked | 7 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 13 |
+| done | 14 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -33,7 +33,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | --- | --- | --- | --- |
 | — | [`config-1`](ready/config-1-config-hosts-read.md) | — | ready |
 | — | [`monitoring-1`](ready/monitoring-1-resources-listing.md) | — | ready |
-| — | [`query-3`](ready/query-3-all-pages-stream.md) | — | ready |
 | — | [`testing-1`](ready/testing-1-fixture-tests.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
 
@@ -58,12 +57,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (5)
-
-### query
-
-- [`query-3`](ready/query-3-all-pages-stream.md) — AllPages iterator +
-  AllPagesAsync stream (blocked by `query-1` (done))
+## ready (4)
 
 ### monitoring
 
@@ -115,7 +109,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (13)
+## done (14)
 
 ### scaffold
 
@@ -151,6 +145,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   json_response_body_page/all_pages + meta parsing (blocked by `core-5` (done))
 - [`query-2`](done/query-2-search-dsl.md) — search/sort DSL Serialize to
   operator JSON + query params (blocked by `core-1` (done))
+- [`query-3`](done/query-3-all-pages-stream.md) — AllPages iterator +
+  AllPagesAsync stream (blocked by `query-1` (done))
 
 ### platform
 

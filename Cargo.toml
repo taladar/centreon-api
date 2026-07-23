@@ -21,6 +21,7 @@ exclude = [".env", "tarpaulin-report.html", "tarpaulin-report.json"]
 bytes = { version = "1.11.1" }
 derive_builder = { version = "0.20.2" }
 fs-err = { version = "3.3.0" }
+futures = { version = "0.3.31" }
 reqwest = { version = "0.13.4", features = ["blocking", "json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150" }

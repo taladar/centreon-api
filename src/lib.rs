@@ -11,8 +11,8 @@ pub mod search;
 pub mod serde;
 
 pub use api::{
-    Centreon, CentreonAsync, Endpoint, NoPagination, Pageable, ParamValue, QueryParams,
-    ResponsePage, ReturnsJsonResponse,
+    AllPages, AllPagesAsync, Centreon, CentreonAsync, Endpoint, EndpointParameter, NoPagination,
+    Pageable, ParamValue, QueryParams, ResponsePage, ReturnsJsonResponse,
 };
 pub use config::{CentreonAuth, CentreonInstance};
 pub use error::Error;
