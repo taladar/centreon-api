@@ -2,8 +2,10 @@
 //! monitoring/resources` which lists hosts and services with their
 //! realtime status in a unified resource representation, `GET
 //! monitoring/acknowledgements` which lists host and service
-//! acknowledgements and the `POST` endpoints acknowledging a host or
-//! service
+//! acknowledgements, the `POST` endpoints acknowledging a host or
+//! service, `GET monitoring/downtimes` which lists host and service
+//! downtimes, the `POST` endpoints scheduling a downtime on a host or
+//! service and the `DELETE` endpoint cancelling a downtime
 //!
 //! The resource listing is the endpoint behind the Resource Status page
 //! of the Centreon web UI and the main consumer of the search DSL
@@ -664,11 +666,13 @@ struct AcknowledgementAddBody<'a> {
     with_services: Option<bool>,
 }
 
-/// serialize an [AcknowledgementAddBody] into the `(mime type, data)` pair
-/// returned by [Endpoint::body]
-fn acknowledgement_body(
-    body: &AcknowledgementAddBody<'_>,
-) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error> {
+/// serialize a request body value (e.g. an [AcknowledgementAddBody] or a
+/// [DowntimeAddBody]) into the `(mime type, data)` pair returned by
+/// [Endpoint::body]
+fn json_body<T>(body: &T) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error>
+where
+    T: Serialize,
+{
     let mut data = Vec::new();
     let mut serializer = serde_json::Serializer::new(&mut data);
     serde_path_to_error::serialize(body, &mut serializer)?;
@@ -739,7 +743,7 @@ impl Endpoint for AddHostAcknowledgement<'_> {
     }
 
     fn body(&self) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error> {
-        acknowledgement_body(&AcknowledgementAddBody {
+        json_body(&AcknowledgementAddBody {
             comment: &self.comment,
             is_notify_contacts: self.is_notify_contacts,
             is_persistent_comment: self.is_persistent_comment,
@@ -815,7 +819,7 @@ impl Endpoint for AddServiceAcknowledgement<'_> {
     }
 
     fn body(&self) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error> {
-        acknowledgement_body(&AcknowledgementAddBody {
+        json_body(&AcknowledgementAddBody {
             comment: &self.comment,
             is_notify_contacts: self.is_notify_contacts,
             is_persistent_comment: self.is_persistent_comment,
@@ -825,10 +829,397 @@ impl Endpoint for AddServiceAcknowledgement<'_> {
     }
 }
 
+/// The endpoint for `GET monitoring/downtimes`, listing the downtimes of
+/// both hosts and services.
+///
+/// This is a [Pageable] endpoint, use it with
+/// `json_response_body_page`, `json_response_body_all_pages`,
+/// `json_response_body_all_pages_iter` (blocking) or
+/// `json_response_body_all_pages_stream` (async) and [Downtime] as the
+/// result type.
+///
+/// The fields available to [Search] expressions and [SortBy] are: `id`,
+/// `entry_time`, `is_cancelled`, `comment`, `deletion_time`, `duration`,
+/// `end_time`, `is_fixed`, `start_time`, `host.id`, `host.name`,
+/// `host.alias`, `host.address`, `host.display_name`, `host.state`,
+/// `poller.id`, `contact.id` and `contact.name`.
+///
+/// ```
+/// use centreon_api::api::monitoring::ListDowntimes;
+/// use centreon_api::search::{Search, SortBy};
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = ListDowntimes::builder()
+///     .search(Search::equal("host.id", 14))
+///     .sort_by(vec![SortBy::descending("start_time")])
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Default, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct ListDowntimes {
+    /// only return downtimes matching this search expression
+    #[builder(default, setter(strip_option))]
+    search: Option<Search>,
+    /// return the downtimes sorted by these criteria, in slice order of
+    /// priority
+    #[builder(default)]
+    sort_by: Vec<SortBy>,
+}
+
+impl ListDowntimes {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> ListDowntimesBuilder {
+        ListDowntimesBuilder::default()
+    }
+}
+
+impl Endpoint for ListDowntimes {
+    fn method(&self) -> Method {
+        Method::GET
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        "monitoring/downtimes".into()
+    }
+
+    fn parameters(&self) -> QueryParams<'_> {
+        let mut params = QueryParams::default();
+        params.push_opt("search", self.search.as_ref());
+        if !self.sort_by.is_empty() {
+            params.push("sort_by", self.sort_by.as_slice());
+        }
+        params
+    }
+}
+
+impl ReturnsJsonResponse for ListDowntimes {}
+impl Pageable for ListDowntimes {}
+
+/// a host or service downtime as returned by [ListDowntimes], following
+/// the `Downtime.Host`/`Downtime.Service` schemas of the Centreon OpenAPI
+/// spec
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Downtime {
+    /// the id of the downtime
+    pub id: u64,
+    /// the id of the host the downtime is set on
+    pub host_id: u64,
+    /// the id of the service the downtime is set on, null or missing for
+    /// host downtimes
+    #[serde(default)]
+    pub service_id: Option<u64>,
+    /// the id of the contact who requested the downtime
+    #[serde(default)]
+    pub author_id: Option<u64>,
+    /// the name of the contact who requested the downtime
+    #[serde(default)]
+    pub author_name: Option<String>,
+    /// the comment describing the downtime
+    #[serde(default)]
+    pub comment: Option<String>,
+    /// the duration of the downtime in seconds
+    #[serde(default)]
+    pub duration: Option<u64>,
+    /// the date the downtime was requested
+    #[serde(
+        default,
+        deserialize_with = "crate::serde::deserialize_optional_centreon_timestamp"
+    )]
+    pub entry_time: Option<time::OffsetDateTime>,
+    /// the scheduled start date of the downtime
+    #[serde(
+        default,
+        deserialize_with = "crate::serde::deserialize_optional_centreon_timestamp"
+    )]
+    pub start_time: Option<time::OffsetDateTime>,
+    /// the scheduled end date of the downtime
+    #[serde(
+        default,
+        deserialize_with = "crate::serde::deserialize_optional_centreon_timestamp"
+    )]
+    pub end_time: Option<time::OffsetDateTime>,
+    /// the date the cancellation of the downtime was requested, null
+    /// while the downtime is active
+    #[serde(
+        default,
+        deserialize_with = "crate::serde::deserialize_optional_centreon_timestamp"
+    )]
+    pub deletion_time: Option<time::OffsetDateTime>,
+    /// the date the downtime actually started, null while the downtime
+    /// has not started yet
+    #[serde(
+        default,
+        deserialize_with = "crate::serde::deserialize_optional_centreon_timestamp"
+    )]
+    pub actual_start_time: Option<time::OffsetDateTime>,
+    /// the date the downtime actually ended, null while the downtime has
+    /// not ended yet
+    #[serde(
+        default,
+        deserialize_with = "crate::serde::deserialize_optional_centreon_timestamp"
+    )]
+    pub actual_end_time: Option<time::OffsetDateTime>,
+    /// whether the downtime has started
+    #[serde(default)]
+    pub is_started: Option<bool>,
+    /// whether the downtime has been cancelled
+    #[serde(default)]
+    pub is_cancelled: Option<bool>,
+    /// whether the downtime is fixed, i.e. applies exactly between its
+    /// start and end date instead of for its duration starting at the
+    /// first problem within that window
+    #[serde(default)]
+    pub is_fixed: Option<bool>,
+}
+
+/// the request body shared by [AddHostDowntime] (which additionally
+/// serializes `with_services`) and [AddServiceDowntime], following the
+/// `Downtime.Host.Add`/`Downtime.Service.Add` schemas of the Centreon
+/// OpenAPI spec
+///
+/// unlike the acknowledgement body all fields except `with_services` are
+/// required by the Centreon request validation, so only `with_services`
+/// is left out of the body when unset to let the Centreon server-side
+/// default (false) apply
+#[derive(Debug, Serialize)]
+struct DowntimeAddBody<'a> {
+    /// the scheduled start date of the downtime
+    #[serde(serialize_with = "crate::serde::serialize_centreon_timestamp")]
+    start_time: time::OffsetDateTime,
+    /// the scheduled end date of the downtime
+    #[serde(serialize_with = "crate::serde::serialize_centreon_timestamp")]
+    end_time: time::OffsetDateTime,
+    /// whether the downtime is fixed
+    is_fixed: bool,
+    /// the duration of the downtime in seconds
+    duration: u64,
+    /// the comment describing the downtime
+    comment: &'a str,
+    /// whether to also schedule the downtime on all services of the host,
+    /// only used by [AddHostDowntime]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    with_services: Option<bool>,
+}
+
+/// The endpoint for `POST monitoring/hosts/{host_id}/downtimes`,
+/// scheduling a downtime on a host.
+///
+/// The request returns no response body (204), use it with
+/// `ignore_response_body`.
+///
+/// For a fixed downtime (`is_fixed(true)`) the downtime applies exactly
+/// between `start_time` and `end_time`; for a flexible downtime
+/// (`is_fixed(false)`) it applies for `duration` seconds starting at the
+/// first host problem between `start_time` and `end_time`. Centreon
+/// requires the `duration` field even for fixed downtimes, where the web
+/// UI sends the difference between end and start time.
+///
+/// ```
+/// use centreon_api::api::monitoring::AddHostDowntime;
+/// use time::macros::datetime;
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = AddHostDowntime::builder()
+///     .host_id(14)
+///     .start_time(datetime!(2024-01-15 22:00:00 UTC))
+///     .end_time(datetime!(2024-01-16 02:00:00 UTC))
+///     .is_fixed(true)
+///     .duration(4 * 3600)
+///     .comment("planned network maintenance")
+///     .with_services(true)
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct AddHostDowntime<'a> {
+    /// the id of the host to schedule the downtime on
+    host_id: u64,
+    /// the scheduled start date of the downtime
+    start_time: time::OffsetDateTime,
+    /// the scheduled end date of the downtime
+    end_time: time::OffsetDateTime,
+    /// whether the downtime is fixed, i.e. applies exactly between its
+    /// start and end date instead of for its duration starting at the
+    /// first problem within that window
+    is_fixed: bool,
+    /// the duration of the downtime in seconds, only effective for
+    /// flexible (non-fixed) downtimes but required by Centreon either way
+    duration: u64,
+    /// the comment describing the downtime
+    #[builder(setter(into))]
+    comment: Cow<'a, str>,
+    /// whether to also schedule the downtime on all services of the host,
+    /// leaving this unset uses the Centreon server-side default (false)
+    #[builder(default, setter(strip_option))]
+    with_services: Option<bool>,
+}
+
+impl<'a> AddHostDowntime<'a> {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> AddHostDowntimeBuilder<'a> {
+        AddHostDowntimeBuilder::default()
+    }
+}
+
+impl Endpoint for AddHostDowntime<'_> {
+    fn method(&self) -> Method {
+        Method::POST
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        format!("monitoring/hosts/{}/downtimes", self.host_id).into()
+    }
+
+    fn body(&self) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error> {
+        json_body(&DowntimeAddBody {
+            start_time: self.start_time,
+            end_time: self.end_time,
+            is_fixed: self.is_fixed,
+            duration: self.duration,
+            comment: &self.comment,
+            with_services: self.with_services,
+        })
+    }
+}
+
+/// The endpoint for
+/// `POST monitoring/hosts/{host_id}/services/{service_id}/downtimes`,
+/// scheduling a downtime on a service.
+///
+/// The request returns no response body (204), use it with
+/// `ignore_response_body`.
+///
+/// For a fixed downtime (`is_fixed(true)`) the downtime applies exactly
+/// between `start_time` and `end_time`; for a flexible downtime
+/// (`is_fixed(false)`) it applies for `duration` seconds starting at the
+/// first service problem between `start_time` and `end_time`. Centreon
+/// requires the `duration` field even for fixed downtimes, where the web
+/// UI sends the difference between end and start time.
+///
+/// ```
+/// use centreon_api::api::monitoring::AddServiceDowntime;
+/// use time::macros::datetime;
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = AddServiceDowntime::builder()
+///     .host_id(14)
+///     .service_id(31)
+///     .start_time(datetime!(2024-01-15 22:00:00 UTC))
+///     .end_time(datetime!(2024-01-16 02:00:00 UTC))
+///     .is_fixed(false)
+///     .duration(3600)
+///     .comment("database migration")
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct AddServiceDowntime<'a> {
+    /// the id of the host the service to schedule the downtime on
+    /// belongs to
+    host_id: u64,
+    /// the id of the service to schedule the downtime on
+    service_id: u64,
+    /// the scheduled start date of the downtime
+    start_time: time::OffsetDateTime,
+    /// the scheduled end date of the downtime
+    end_time: time::OffsetDateTime,
+    /// whether the downtime is fixed, i.e. applies exactly between its
+    /// start and end date instead of for its duration starting at the
+    /// first problem within that window
+    is_fixed: bool,
+    /// the duration of the downtime in seconds, only effective for
+    /// flexible (non-fixed) downtimes but required by Centreon either way
+    duration: u64,
+    /// the comment describing the downtime
+    #[builder(setter(into))]
+    comment: Cow<'a, str>,
+}
+
+impl<'a> AddServiceDowntime<'a> {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> AddServiceDowntimeBuilder<'a> {
+        AddServiceDowntimeBuilder::default()
+    }
+}
+
+impl Endpoint for AddServiceDowntime<'_> {
+    fn method(&self) -> Method {
+        Method::POST
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        format!(
+            "monitoring/hosts/{}/services/{}/downtimes",
+            self.host_id, self.service_id
+        )
+        .into()
+    }
+
+    fn body(&self) -> Result<Option<(&'static str, Vec<u8>)>, crate::Error> {
+        json_body(&DowntimeAddBody {
+            start_time: self.start_time,
+            end_time: self.end_time,
+            is_fixed: self.is_fixed,
+            duration: self.duration,
+            comment: &self.comment,
+            with_services: None,
+        })
+    }
+}
+
+/// The endpoint for `DELETE monitoring/downtimes/{downtime_id}`,
+/// cancelling a downtime.
+///
+/// The request returns no response body (204), use it with
+/// `ignore_response_body`.
+///
+/// ```
+/// use centreon_api::api::monitoring::DeleteDowntime;
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = DeleteDowntime::builder().downtime_id(329).build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct DeleteDowntime {
+    /// the id of the downtime to cancel
+    downtime_id: u64,
+}
+
+impl DeleteDowntime {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> DeleteDowntimeBuilder {
+        DeleteDowntimeBuilder::default()
+    }
+}
+
+impl Endpoint for DeleteDowntime {
+    fn method(&self) -> Method {
+        Method::DELETE
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        format!("monitoring/downtimes/{}", self.downtime_id).into()
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::{
-        Acknowledgement, AddHostAcknowledgement, AddServiceAcknowledgement, ListAcknowledgements,
+        Acknowledgement, AddHostAcknowledgement, AddHostDowntime, AddServiceAcknowledgement,
+        AddServiceDowntime, DeleteDowntime, Downtime, ListAcknowledgements, ListDowntimes,
         ListResources, Resource, ResourceIcon, ResourceLinks, ResourceLinksEndpoints,
         ResourceLinksExternals, ResourceLinksUris, ResourceParent, ResourceSeverity, ResourceState,
         ResourceStatus, ResourceStatusName, ResourceType, StatusType,
@@ -1401,6 +1792,260 @@ mod test {
                 is_persistent_comment: None,
                 is_sticky: None,
                 state: None,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_downtimes_endpoint_defaults() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListDowntimes::builder().build()?;
+        assert_eq!(endpoint.method(), Method::GET);
+        assert_eq!(endpoint.endpoint(), "monitoring/downtimes");
+        assert!(
+            endpoint.body()?.is_none(),
+            "list downtimes should not have a request body"
+        );
+        let mut url = url::Url::parse("https://example.com/centreon/api/latest/")?;
+        url = url.join(&endpoint.endpoint())?;
+        endpoint.parameters().add_to_url(&mut url);
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/centreon/api/latest/monitoring/downtimes",
+            "an unfiltered listing should not have any query parameters"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_downtimes_parameters() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListDowntimes::builder()
+            .search(Search::equal("host.id", 14))
+            .sort_by(vec![SortBy::descending("start_time")])
+            .build()?;
+        let mut url =
+            url::Url::parse("https://example.com/centreon/api/latest/monitoring/downtimes")?;
+        endpoint.parameters().add_to_url(&mut url);
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (
+                    "search".to_string(),
+                    r#"{"host.id":{"$eq":14}}"#.to_string()
+                ),
+                (
+                    "sort_by".to_string(),
+                    r#"{"start_time":"DESC"}"#.to_string()
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_add_host_downtime_endpoint() -> Result<(), Box<dyn Error>> {
+        let endpoint = AddHostDowntime::builder()
+            .host_id(14)
+            .start_time(datetime!(2024-01-15 22:00:00 UTC))
+            .end_time(datetime!(2024-01-16 02:00:00 UTC))
+            .is_fixed(true)
+            .duration(4 * 3600)
+            .comment("Downtime set by admin")
+            .with_services(true)
+            .build()?;
+        assert_eq!(endpoint.method(), Method::POST);
+        assert_eq!(endpoint.endpoint(), "monitoring/hosts/14/downtimes");
+        let (mime, data) = endpoint.body()?.ok_or("expected a request body")?;
+        assert_eq!(mime, "application/json");
+        let parsed: serde_json::Value = serde_json::from_slice(&data)?;
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "start_time": "2024-01-15T22:00:00Z",
+                "end_time": "2024-01-16T02:00:00Z",
+                "is_fixed": true,
+                "duration": 14400,
+                "comment": "Downtime set by admin",
+                "with_services": true
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_add_host_downtime_without_with_services() -> Result<(), Box<dyn Error>> {
+        let endpoint = AddHostDowntime::builder()
+            .host_id(14)
+            .start_time(datetime!(2024-01-15 22:00:00 UTC))
+            .end_time(datetime!(2024-01-16 02:00:00 UTC))
+            .is_fixed(true)
+            .duration(4 * 3600)
+            .comment("Downtime set by admin")
+            .build()?;
+        let (_, data) = endpoint.body()?.ok_or("expected a request body")?;
+        let parsed: serde_json::Value = serde_json::from_slice(&data)?;
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "start_time": "2024-01-15T22:00:00Z",
+                "end_time": "2024-01-16T02:00:00Z",
+                "is_fixed": true,
+                "duration": 14400,
+                "comment": "Downtime set by admin"
+            }),
+            "an unset with_services flag should be left out of the body so the Centreon server-side default applies"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_add_host_downtime_builder_missing_field_fails() {
+        let result = AddHostDowntime::builder()
+            .host_id(14)
+            .comment("Downtime set by admin")
+            .build();
+        assert!(
+            matches!(result, Err(crate::Error::UninitializedFieldInBuilder(_))),
+            "building a host downtime without the required time fields should fail"
+        );
+    }
+
+    #[test]
+    fn test_add_service_downtime_endpoint() -> Result<(), Box<dyn Error>> {
+        let endpoint = AddServiceDowntime::builder()
+            .host_id(14)
+            .service_id(31)
+            .start_time(datetime!(2024-01-15 22:00:00 UTC))
+            .end_time(datetime!(2024-01-16 02:00:00 UTC))
+            .is_fixed(false)
+            .duration(3600)
+            .comment("Downtime set by admin")
+            .build()?;
+        assert_eq!(endpoint.method(), Method::POST);
+        assert_eq!(
+            endpoint.endpoint(),
+            "monitoring/hosts/14/services/31/downtimes"
+        );
+        let (mime, data) = endpoint.body()?.ok_or("expected a request body")?;
+        assert_eq!(mime, "application/json");
+        let parsed: serde_json::Value = serde_json::from_slice(&data)?;
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "start_time": "2024-01-15T22:00:00Z",
+                "end_time": "2024-01-16T02:00:00Z",
+                "is_fixed": false,
+                "duration": 3600,
+                "comment": "Downtime set by admin"
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_delete_downtime_endpoint() -> Result<(), Box<dyn Error>> {
+        let endpoint = DeleteDowntime::builder().downtime_id(329).build()?;
+        assert_eq!(endpoint.method(), Method::DELETE);
+        assert_eq!(endpoint.endpoint(), "monitoring/downtimes/329");
+        assert!(
+            endpoint.body()?.is_none(),
+            "deleting a downtime should not have a request body"
+        );
+        let mut url = url::Url::parse("https://example.com/centreon/api/latest/")?;
+        url = url.join(&endpoint.endpoint())?;
+        endpoint.parameters().add_to_url(&mut url);
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/centreon/api/latest/monitoring/downtimes/329",
+            "deleting a downtime should not have any query parameters"
+        );
+        Ok(())
+    }
+
+    /// a service downtime based on the field examples of the
+    /// `Downtime.Host`/`Downtime.Service` schemas in the Centreon OpenAPI
+    /// spec (`centreon/doc/API/centreon-api.yaml`)
+    #[test]
+    fn test_parse_service_downtime() -> Result<(), Box<dyn Error>> {
+        let parsed: Downtime = serde_json::from_str(
+            r#"
+            {
+                "id": 329,
+                "author_id": 3,
+                "author_name": "admin",
+                "host_id": 12,
+                "service_id": 5,
+                "comment": "Downtime set by admin",
+                "duration": 7200,
+                "entry_time": "2024-01-15T09:30:00Z",
+                "start_time": "2024-01-15T22:00:00Z",
+                "end_time": "2024-01-16T00:00:00Z",
+                "deletion_time": null,
+                "actual_start_time": "2024-01-15T22:00:00Z",
+                "actual_end_time": null,
+                "is_started": true,
+                "is_cancelled": false,
+                "is_fixed": true
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            Downtime {
+                id: 329,
+                host_id: 12,
+                service_id: Some(5),
+                author_id: Some(3),
+                author_name: Some("admin".to_string()),
+                comment: Some("Downtime set by admin".to_string()),
+                duration: Some(7200),
+                entry_time: Some(datetime!(2024-01-15 09:30:00 UTC)),
+                start_time: Some(datetime!(2024-01-15 22:00:00 UTC)),
+                end_time: Some(datetime!(2024-01-16 00:00:00 UTC)),
+                deletion_time: None,
+                actual_start_time: Some(datetime!(2024-01-15 22:00:00 UTC)),
+                actual_end_time: None,
+                is_started: Some(true),
+                is_cancelled: Some(false),
+                is_fixed: Some(true),
+            }
+        );
+        Ok(())
+    }
+
+    /// a host downtime with only the always-present fields, checking that
+    /// all the optional fields default correctly when their keys are
+    /// missing entirely
+    #[test]
+    fn test_parse_minimal_host_downtime() -> Result<(), Box<dyn Error>> {
+        let parsed: Downtime = serde_json::from_str(
+            r#"
+            {
+                "id": 329,
+                "host_id": 12
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            Downtime {
+                id: 329,
+                host_id: 12,
+                service_id: None,
+                author_id: None,
+                author_name: None,
+                comment: None,
+                duration: None,
+                entry_time: None,
+                start_time: None,
+                end_time: None,
+                deletion_time: None,
+                actual_start_time: None,
+                actual_end_time: None,
+                is_started: None,
+                is_cancelled: None,
+                is_fixed: None,
             }
         );
         Ok(())
