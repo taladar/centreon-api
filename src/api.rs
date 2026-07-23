@@ -1,13 +1,19 @@
 //! Endpoint abstraction and query parameter machinery for the Centreon REST
 //! API: the [Endpoint] trait implemented by every API endpoint type, the
 //! marker traits [ReturnsJsonResponse], [NoPagination] and [Pageable] used to
-//! select the correct client method at compile time, and the
+//! select the correct client method at compile time, the
 //! [QueryParams]/[ParamValue] machinery used to build URL query parameters
+//! and the [Centreon] (blocking) and [CentreonAsync] client objects used to
+//! actually talk to a Centreon instance
 
 use std::borrow::Cow;
+use std::str::from_utf8;
 
 use reqwest::Method;
+use serde::de::DeserializeOwned;
 use url::Url;
+
+use crate::config::CentreonInstance;
 
 /// A trait representing a parameter value.
 pub trait ParamValue<'a> {
@@ -222,6 +228,432 @@ pub trait NoPagination {}
 )]
 pub trait Pageable {}
 
+/// the JSON body Centreon returns for API error responses
+#[derive(Debug, Clone, serde::Deserialize)]
+struct ApiErrorBody {
+    /// the Centreon error code
+    code: i64,
+    /// the human-readable error message
+    message: String,
+}
+
+/// build the API base URL (`<instance url>/api/<version>/`) from a
+/// [CentreonInstance], defaulting the version path segment to `latest`
+/// if no `api_version` is configured
+fn api_url_from_instance_config(config: &CentreonInstance) -> Result<Url, crate::Error> {
+    let mut base = config.url.clone();
+    if !base.ends_with('/') {
+        base.push('/');
+    }
+    let base = Url::parse(&base).map_err(crate::Error::CouldNotParseUrlInConfig)?;
+    let api_version = config.api_version.as_deref().unwrap_or("latest");
+    base.join(&format!("api/{api_version}/"))
+        .map_err(crate::Error::CouldNotParseUrlFragment)
+}
+
+/// the default headers (JSON `Content-Type` and `Accept`) sent with every request
+fn default_headers() -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        "Content-Type",
+        reqwest::header::HeaderValue::from_static("application/json"),
+    );
+    headers.insert(
+        "Accept",
+        reqwest::header::HeaderValue::from_static("application/json"),
+    );
+    headers
+}
+
+/// read and parse the optional CA certificate configured for a [CentreonInstance]
+fn ca_certificate(config: &CentreonInstance) -> Result<Option<reqwest::Certificate>, crate::Error> {
+    let Some(path) = &config.ca_certificate else {
+        return Ok(None);
+    };
+    let content = fs_err::read(path).map_err(crate::Error::CouldNotReadCACertFile)?;
+    let certificate = reqwest::Certificate::from_pem(&content)
+        .map_err(crate::Error::CouldNotParsePEMCACertificate)?;
+    Ok(Some(certificate))
+}
+
+/// log a request body at trace level, decoding it as UTF-8 if possible
+fn log_request_body(mime: &str, data: &[u8]) {
+    if let Ok(request_body) = from_utf8(data) {
+        tracing::trace!("Request body (Content-Type: {mime}):\n{request_body}");
+    } else {
+        tracing::trace!(
+            "Request body (Content-Type: {mime}) could not be parsed as UTF-8:\n{data:?}"
+        );
+    }
+}
+
+/// log a response body at trace level, decoding it as UTF-8 if possible
+fn log_response_body(response_body: &[u8]) {
+    if let Ok(response_body) = from_utf8(response_body) {
+        tracing::trace!("Response body:\n{response_body}");
+    } else {
+        tracing::trace!("Response body could not be parsed as UTF-8:\n{response_body:?}");
+    }
+}
+
+/// turn a non-2xx response status and body into [`crate::Error::ApiError`]
+///
+/// Centreon error responses have a JSON body of the form
+/// `{"code": ..., "message": ...}`; if the body does not parse as that shape
+/// the HTTP status code is used as the code and the raw body (or the status
+/// canonical reason for empty bodies) as the message instead
+fn error_response(status: reqwest::StatusCode, response_body: &[u8]) -> crate::Error {
+    if let Ok(body) = serde_json::from_slice::<ApiErrorBody>(response_body) {
+        crate::Error::ApiError {
+            status,
+            code: body.code,
+            message: body.message,
+        }
+    } else {
+        let message = if response_body.is_empty() {
+            status.canonical_reason().unwrap_or("").to_string()
+        } else {
+            String::from_utf8_lossy(response_body).into_owned()
+        };
+        crate::Error::ApiError {
+            status,
+            code: i64::from(status.as_u16()),
+            message,
+        }
+    }
+}
+
+/// deserialize a 2xx JSON response body via [serde_path_to_error] and log the
+/// offending fragment of the response on failure
+fn parse_json_response_body<R>(response_body: &[u8]) -> Result<R, crate::Error>
+where
+    R: DeserializeOwned + std::fmt::Debug,
+{
+    let jd = &mut serde_json::Deserializer::from_slice(response_body);
+    match serde_path_to_error::deserialize(jd) {
+        Ok(parsed_response_body) => {
+            tracing::trace!("Parsed response body:\n{parsed_response_body:#?}");
+            Ok(parsed_response_body)
+        }
+        Err(e) => {
+            let path = e.path();
+            tracing::error!("Parsing failed at path {path}: {}", e.inner());
+            if let Ok(mut fragment) = serde_json::from_slice::<serde_json::Value>(response_body) {
+                for segment in path {
+                    let next = match (&fragment, segment) {
+                        (
+                            serde_json::Value::Array(values),
+                            serde_path_to_error::Segment::Seq { index },
+                        ) => values.get(*index).cloned(),
+                        (
+                            serde_json::Value::Object(members),
+                            serde_path_to_error::Segment::Map { key },
+                        ) => members.get(key).cloned(),
+                        _ => None,
+                    };
+                    if let Some(next) = next {
+                        fragment = next;
+                    } else {
+                        // if we can not find the element serde_path_to_error
+                        // references fall back to just returning the error
+                        return Err(e.into());
+                    }
+                }
+                tracing::error!("Value in the location the path references is: {fragment}");
+            }
+            Err(e.into())
+        }
+    }
+}
+
+/// the runtime client object for a Centreon instance (blocking variant)
+#[derive(Debug, Clone)]
+pub struct Centreon {
+    /// the HTTP client to use
+    client: reqwest::blocking::Client,
+    /// the base URL for the Centreon API, including the `api/<version>/`
+    /// path components
+    api_url: Url,
+}
+
+impl Centreon {
+    /// create a new [Centreon] client from a config that was either manually
+    /// created or previously loaded via [CentreonInstance::from_config_file]
+    ///
+    /// # Errors
+    ///
+    /// this fails if the URL in the configuration can not be parsed or the
+    /// CA certificate file mentioned in the configuration can not be found
+    /// or parsed
+    pub fn from_instance_config(config: &CentreonInstance) -> Result<Self, crate::Error> {
+        let client_builder = reqwest::blocking::ClientBuilder::new()
+            .user_agent(concat!(
+                env!("CARGO_PKG_NAME"),
+                "/",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .default_headers(default_headers());
+        let client_builder = if let Some(ca_certificate) = ca_certificate(config)? {
+            client_builder.tls_certs_only([ca_certificate])
+        } else {
+            client_builder
+        };
+        let client = client_builder
+            .build()
+            .map_err(crate::Error::CouldNotBuildReqwestClientFromSuppliedInformation)?;
+        Ok(Self {
+            client,
+            api_url: api_url_from_instance_config(config)?,
+        })
+    }
+
+    /// create a new [Centreon] client from a TOML config file
+    ///
+    /// # Errors
+    ///
+    /// this fails if the configuration file can not be found or parsed, the
+    /// URL in the configuration can not be parsed or the CA certificate file
+    /// mentioned in the configuration can not be found or parsed
+    pub fn from_config_file(path: &std::path::Path) -> Result<Self, crate::Error> {
+        let config = CentreonInstance::from_config_file(path)?;
+        Self::from_instance_config(&config)
+    }
+
+    /// the common choke point all REST API calls go through, shared logic
+    /// between the methods below which differ in how they parse the response
+    /// body and how often they call this
+    fn rest(
+        &self,
+        method: Method,
+        endpoint: &str,
+        parameters: QueryParams<'_>,
+        mime_type_and_body: Option<(&'static str, Vec<u8>)>,
+    ) -> Result<(reqwest::StatusCode, bytes::Bytes), crate::Error> {
+        let mut url = self
+            .api_url
+            .join(endpoint)
+            .map_err(crate::Error::CouldNotParseUrlFragment)?;
+        parameters.add_to_url(&mut url);
+        tracing::debug!(%url, %method, "Calling Centreon");
+        let req = self.client.request(method.clone(), url.clone());
+        let req = if let Some((mime, data)) = mime_type_and_body {
+            log_request_body(mime, &data);
+            req.header("Content-Type", mime).body(data)
+        } else {
+            req
+        };
+        let result = req.send();
+        if let Err(ref e) = result {
+            tracing::error!(%url, %method, "Centreon send error: {e:?}");
+        }
+        let result = result?;
+        let status = result.status();
+        let response_body = result.bytes()?;
+        log_response_body(&response_body);
+        if !status.is_success() {
+            tracing::error!(%url, %method, "Centreon status error: {status:?}");
+            return Err(error_response(status, &response_body));
+        }
+        Ok((status, response_body))
+    }
+
+    /// use this with endpoints that have no response body, e.g. those just
+    /// deleting a Centreon object
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the endpoint returns an error when creating
+    /// the request body, when the web request fails or when the Centreon API
+    /// returns an error response
+    pub fn ignore_response_body<E>(&self, endpoint: &E) -> Result<(), crate::Error>
+    where
+        E: Endpoint,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let parameters = endpoint.parameters();
+        let mime_type_and_body = endpoint.body()?;
+        self.rest(method, &path, parameters, mime_type_and_body)?;
+        Ok(())
+    }
+
+    /// use this with endpoints which return a JSON response but do not support
+    /// pagination
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the endpoint returns an error when creating
+    /// the request body, when the web request fails, when the Centreon API
+    /// returns an error response or when the response can not be parsed as a
+    /// JSON object into the result type
+    pub fn json_response_body<E, R>(&self, endpoint: &E) -> Result<R, crate::Error>
+    where
+        E: Endpoint + ReturnsJsonResponse + NoPagination,
+        R: DeserializeOwned + std::fmt::Debug,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let parameters = endpoint.parameters();
+        let mime_type_and_body = endpoint.body()?;
+        let (status, response_body) = self.rest(method, &path, parameters, mime_type_and_body)?;
+        if response_body.is_empty() {
+            Err(crate::Error::EmptyResponseBody(status))
+        } else {
+            parse_json_response_body(&response_body)
+        }
+    }
+}
+
+/// the runtime client object for a Centreon instance (async variant)
+#[derive(Debug, Clone)]
+pub struct CentreonAsync {
+    /// the HTTP client to use
+    client: reqwest::Client,
+    /// the base URL for the Centreon API, including the `api/<version>/`
+    /// path components
+    api_url: Url,
+}
+
+impl CentreonAsync {
+    /// create a new [CentreonAsync] client from a config that was either
+    /// manually created or previously loaded via
+    /// [CentreonInstance::from_config_file]
+    ///
+    /// # Errors
+    ///
+    /// this fails if the URL in the configuration can not be parsed or the
+    /// CA certificate file mentioned in the configuration can not be found
+    /// or parsed
+    pub fn from_instance_config(config: &CentreonInstance) -> Result<Self, crate::Error> {
+        let client_builder = reqwest::ClientBuilder::new()
+            .user_agent(concat!(
+                env!("CARGO_PKG_NAME"),
+                "/",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .default_headers(default_headers());
+        let client_builder = if let Some(ca_certificate) = ca_certificate(config)? {
+            client_builder.tls_certs_only([ca_certificate])
+        } else {
+            client_builder
+        };
+        let client = client_builder
+            .build()
+            .map_err(crate::Error::CouldNotBuildReqwestClientFromSuppliedInformation)?;
+        Ok(Self {
+            client,
+            api_url: api_url_from_instance_config(config)?,
+        })
+    }
+
+    /// create a new [CentreonAsync] client from a TOML config file
+    ///
+    /// # Errors
+    ///
+    /// this fails if the configuration file can not be found or parsed, the
+    /// URL in the configuration can not be parsed or the CA certificate file
+    /// mentioned in the configuration can not be found or parsed
+    pub fn from_config_file(path: &std::path::Path) -> Result<Self, crate::Error> {
+        let config = CentreonInstance::from_config_file(path)?;
+        Self::from_instance_config(&config)
+    }
+
+    /// the common choke point all REST API calls go through, shared logic
+    /// between the methods below which differ in how they parse the response
+    /// body and how often they call this
+    async fn rest(
+        &self,
+        method: Method,
+        endpoint: &str,
+        parameters: QueryParams<'_>,
+        mime_type_and_body: Option<(&'static str, Vec<u8>)>,
+    ) -> Result<(reqwest::StatusCode, bytes::Bytes), crate::Error> {
+        let mut url = self
+            .api_url
+            .join(endpoint)
+            .map_err(crate::Error::CouldNotParseUrlFragment)?;
+        parameters.add_to_url(&mut url);
+        tracing::debug!(%url, %method, "Calling Centreon");
+        let req = self.client.request(method.clone(), url.clone());
+        let req = if let Some((mime, data)) = mime_type_and_body {
+            log_request_body(mime, &data);
+            req.header("Content-Type", mime).body(data)
+        } else {
+            req
+        };
+        let result = req.send().await;
+        if let Err(ref e) = result {
+            tracing::error!(%url, %method, "Centreon send error: {e:?}");
+        }
+        let result = result?;
+        let status = result.status();
+        let response_body = result.bytes().await?;
+        log_response_body(&response_body);
+        if !status.is_success() {
+            tracing::error!(%url, %method, "Centreon status error: {status:?}");
+            return Err(error_response(status, &response_body));
+        }
+        Ok((status, response_body))
+    }
+
+    /// use this with endpoints that have no response body, e.g. those just
+    /// deleting a Centreon object
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the endpoint returns an error when creating
+    /// the request body, when the web request fails or when the Centreon API
+    /// returns an error response
+    #[expect(
+        clippy::future_not_send,
+        reason = "Endpoint implementations are not required to be Sync; callers that need a Send future can add their own bounds"
+    )]
+    pub async fn ignore_response_body<E>(&self, endpoint: &E) -> Result<(), crate::Error>
+    where
+        E: Endpoint,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let parameters = endpoint.parameters();
+        let mime_type_and_body = endpoint.body()?;
+        self.rest(method, &path, parameters, mime_type_and_body)
+            .await?;
+        Ok(())
+    }
+
+    /// use this with endpoints which return a JSON response but do not support
+    /// pagination
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the endpoint returns an error when creating
+    /// the request body, when the web request fails, when the Centreon API
+    /// returns an error response or when the response can not be parsed as a
+    /// JSON object into the result type
+    #[expect(
+        clippy::future_not_send,
+        reason = "Endpoint implementations are not required to be Sync; callers that need a Send future can add their own bounds"
+    )]
+    pub async fn json_response_body<E, R>(&self, endpoint: &E) -> Result<R, crate::Error>
+    where
+        E: Endpoint + ReturnsJsonResponse + NoPagination,
+        R: DeserializeOwned + std::fmt::Debug,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let parameters = endpoint.parameters();
+        let mime_type_and_body = endpoint.body()?;
+        let (status, response_body) = self
+            .rest(method, &path, parameters, mime_type_and_body)
+            .await?;
+        if response_body.is_empty() {
+            Err(crate::Error::EmptyResponseBody(status))
+        } else {
+            parse_json_response_body(&response_body)
+        }
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::{Endpoint, ParamValue as _, QueryParams};
@@ -309,6 +741,121 @@ mod test {
             url.as_str(),
             "https://example.com/centreon/api/latest/monitoring/hosts?a=1&b=2"
         );
+        Ok(())
+    }
+
+    /// a config for a Centreon instance used in the client construction tests
+    fn test_instance_config() -> crate::config::CentreonInstance {
+        crate::config::CentreonInstance {
+            url: "https://centreon.example.com".to_string(),
+            api_version: None,
+            ca_certificate: None,
+            auth: crate::config::CentreonAuth::StaticToken {
+                token: "some-token".to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn test_api_url_from_instance_config() -> Result<(), Box<dyn Error>> {
+        let mut config = test_instance_config();
+        assert_eq!(
+            super::api_url_from_instance_config(&config)?.as_str(),
+            "https://centreon.example.com/api/latest/"
+        );
+        config.url = "https://centreon.example.com/centreon/".to_string();
+        config.api_version = Some("24.10".to_string());
+        assert_eq!(
+            super::api_url_from_instance_config(&config)?.as_str(),
+            "https://centreon.example.com/centreon/api/24.10/"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_clients_from_instance_config() -> Result<(), Box<dyn Error>> {
+        let config = test_instance_config();
+        let client = super::Centreon::from_instance_config(&config)?;
+        assert_eq!(
+            client.api_url.as_str(),
+            "https://centreon.example.com/api/latest/"
+        );
+        let client = super::CentreonAsync::from_instance_config(&config)?;
+        assert_eq!(
+            client.api_url.as_str(),
+            "https://centreon.example.com/api/latest/"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_error_response_parses_api_error_body() -> Result<(), Box<dyn Error>> {
+        let error = super::error_response(
+            reqwest::StatusCode::FORBIDDEN,
+            br#"{"code": 403, "message": "Access denied"}"#,
+        );
+        match error {
+            crate::Error::ApiError {
+                status,
+                code,
+                message,
+            } => {
+                assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
+                assert_eq!(code, 403);
+                assert_eq!(message, "Access denied");
+            }
+            other => return Err(format!("expected ApiError, got {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_error_response_falls_back_for_non_json_body() -> Result<(), Box<dyn Error>> {
+        let error = super::error_response(reqwest::StatusCode::BAD_GATEWAY, b"upstream broken");
+        match error {
+            crate::Error::ApiError {
+                status,
+                code,
+                message,
+            } => {
+                assert_eq!(status, reqwest::StatusCode::BAD_GATEWAY);
+                assert_eq!(code, 502);
+                assert_eq!(message, "upstream broken");
+            }
+            other => return Err(format!("expected ApiError, got {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_error_response_falls_back_for_empty_body() -> Result<(), Box<dyn Error>> {
+        let error = super::error_response(reqwest::StatusCode::NOT_FOUND, b"");
+        match error {
+            crate::Error::ApiError {
+                status,
+                code,
+                message,
+            } => {
+                assert_eq!(status, reqwest::StatusCode::NOT_FOUND);
+                assert_eq!(code, 404);
+                assert_eq!(message, "Not Found");
+            }
+            other => return Err(format!("expected ApiError, got {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_json_response_body() -> Result<(), Box<dyn Error>> {
+        let parsed: serde_json::Value =
+            super::parse_json_response_body(br#"{"result": [1, 2, 3]}"#)?;
+        assert_eq!(parsed, serde_json::json!({"result": [1, 2, 3]}));
+        let failed: Result<Vec<u64>, _> =
+            super::parse_json_response_body(br#"{"result": [1, 2, 3]}"#);
+        match failed {
+            Err(crate::Error::SerdeJsonError(_)) => {}
+            other => return Err(format!("expected SerdeJsonError, got {other:?}").into()),
+        }
         Ok(())
     }
 

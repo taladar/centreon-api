@@ -2,7 +2,7 @@
 id: auth-1
 title: login/logout types + explicit login()/logout(), token storage
 topic: auth
-status: blocked
+status: ready
 blocked_by: [core-5]
 ---
 

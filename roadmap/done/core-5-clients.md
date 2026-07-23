@@ -2,7 +2,7 @@
 id: core-5
 title: Centreon + CentreonAsync clients, request choke point, json_response_body
 topic: core
-status: ready
+status: done
 blocked_by: [core-2, core-4]
 ---
 
