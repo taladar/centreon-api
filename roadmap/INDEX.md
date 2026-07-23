@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 5 |
+| ready | 4 |
 | blocked | 11 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 9 |
+| done | 10 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,7 +31,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`auth-3`](ready/auth-3-static-token.md) | — | ready |
 | — | [`platform-1`](ready/platform-1-platform-versions.md) | — | ready |
 | — | [`query-1`](ready/query-1-pagination.md) | — | ready |
 | — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
@@ -58,12 +57,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (5)
-
-### auth
-
-- [`auth-3`](ready/auth-3-static-token.md) — static long-lived token support
-  (blocked by `auth-2` (done))
+## ready (4)
 
 ### query
 
@@ -126,7 +120,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (9)
+## done (10)
 
 ### scaffold
 
@@ -153,3 +147,5 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   login()/logout(), token storage (blocked by `core-5` (done))
 - [`auth-2`](done/auth-2-token-refresh.md) — lazy ensure_token + 401/403
   re-login-retry-once (blocked by `auth-1` (done))
+- [`auth-3`](done/auth-3-static-token.md) — static long-lived token support
+  (blocked by `auth-2` (done))

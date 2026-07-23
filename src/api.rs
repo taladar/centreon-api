@@ -386,6 +386,10 @@ where
 /// and, since Centreon session tokens idle-expire after about an hour,
 /// re-login and retry the request exactly once when it is rejected with a
 /// 401 or 403 status
+///
+/// with a [CentreonAuth::StaticToken] no login happens at all and a 401 or
+/// 403 response is surfaced as [`crate::Error::AuthTokenRejected`] without
+/// any retry
 #[derive(Debug, Clone)]
 pub struct Centreon {
     /// the HTTP client to use
@@ -500,6 +504,10 @@ impl Centreon {
     /// Centreon deletes session tokens that have been idle for about an
     /// hour, invalidates the cached token when the response status is 401 or
     /// 403, logs in again and retries the request exactly once
+    ///
+    /// with a [CentreonAuth::StaticToken] there are no credentials to log in
+    /// with, so a 401 or 403 response is surfaced as
+    /// [`crate::Error::AuthTokenRejected`] without any retry instead
     fn rest(
         &self,
         method: Method,
@@ -520,6 +528,12 @@ impl Centreon {
                 if status == reqwest::StatusCode::UNAUTHORIZED
                     || status == reqwest::StatusCode::FORBIDDEN =>
             {
+                if matches!(self.auth, CentreonAuth::StaticToken { .. }) {
+                    tracing::error!(
+                        "Centreon rejected the configured static token (status {status})"
+                    );
+                    return Err(crate::Error::AuthTokenRejected);
+                }
                 tracing::debug!(
                     "Centreon rejected the session token (status {status}), logging in again and retrying the request once"
                 );
@@ -710,6 +724,10 @@ impl Centreon {
 /// and, since Centreon session tokens idle-expire after about an hour,
 /// re-login and retry the request exactly once when it is rejected with a
 /// 401 or 403 status
+///
+/// with a [CentreonAuth::StaticToken] no login happens at all and a 401 or
+/// 403 response is surfaced as [`crate::Error::AuthTokenRejected`] without
+/// any retry
 #[derive(Debug, Clone)]
 pub struct CentreonAsync {
     /// the HTTP client to use
@@ -825,6 +843,10 @@ impl CentreonAsync {
     /// Centreon deletes session tokens that have been idle for about an
     /// hour, invalidates the cached token when the response status is 401 or
     /// 403, logs in again and retries the request exactly once
+    ///
+    /// with a [CentreonAuth::StaticToken] there are no credentials to log in
+    /// with, so a 401 or 403 response is surfaced as
+    /// [`crate::Error::AuthTokenRejected`] without any retry instead
     async fn rest(
         &self,
         method: Method,
@@ -847,6 +869,12 @@ impl CentreonAsync {
                 if status == reqwest::StatusCode::UNAUTHORIZED
                     || status == reqwest::StatusCode::FORBIDDEN =>
             {
+                if matches!(self.auth, CentreonAuth::StaticToken { .. }) {
+                    tracing::error!(
+                        "Centreon rejected the configured static token (status {status})"
+                    );
+                    return Err(crate::Error::AuthTokenRejected);
+                }
                 tracing::debug!(
                     "Centreon rejected the session token (status {status}), logging in again and retrying the request once"
                 );
@@ -1474,6 +1502,105 @@ mod test {
             join_test_server(server)?.len(),
             3,
             "no request retry should happen when the re-login itself fails"
+        );
+        Ok(())
+    }
+
+    /// a config for a Centreon instance pointing at the given test server
+    /// URL using a static long-lived token
+    fn test_server_static_token_config(url: &str) -> crate::config::CentreonInstance {
+        crate::config::CentreonInstance {
+            url: url.to_string(),
+            api_version: None,
+            ca_certificate: None,
+            auth: crate::config::CentreonAuth::StaticToken {
+                token: "static-token".to_string(),
+            },
+        }
+    }
+
+    #[test]
+    fn test_static_token_401_is_auth_token_rejected_without_retry() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![auth_error_response("401 Unauthorized", 401)])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let result: Result<serde_json::Value, _> = client.json_response_body(&DummyEndpoint);
+        match result {
+            Err(crate::Error::AuthTokenRejected) => {}
+            other => return Err(format!("expected AuthTokenRejected, got {other:?}").into()),
+        }
+        assert_eq!(
+            join_test_server(server)?,
+            vec![RecordedRequest {
+                request_line: "GET /api/latest/monitoring/hosts HTTP/1.1".to_string(),
+                auth_token: Some("static-token".to_string()),
+            }],
+            "a static token should be used without any login and a 401 should not be retried"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_static_token_403_is_auth_token_rejected_without_retry() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![auth_error_response("403 Forbidden", 403)])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let result: Result<serde_json::Value, _> = client.json_response_body(&DummyEndpoint);
+        match result {
+            Err(crate::Error::AuthTokenRejected) => {}
+            other => return Err(format!("expected AuthTokenRejected, got {other:?}").into()),
+        }
+        assert_eq!(
+            join_test_server(server)?.len(),
+            1,
+            "a 403 with a static token should not be retried"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_static_token_request_without_login() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "200 OK",
+            body: r#"{"result": []}"#.to_string(),
+        }])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let parsed: serde_json::Value = client.json_response_body(&DummyEndpoint)?;
+        assert_eq!(parsed, serde_json::json!({"result": []}));
+        assert_eq!(
+            join_test_server(server)?,
+            vec![RecordedRequest {
+                request_line: "GET /api/latest/monitoring/hosts HTTP/1.1".to_string(),
+                auth_token: Some("static-token".to_string()),
+            }],
+            "a static token should be sent directly without any login request"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_async_static_token_401_is_auth_token_rejected_without_retry()
+    -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![auth_error_response("401 Unauthorized", 401)])?;
+        let config = test_server_static_token_config(&url);
+        let client = super::CentreonAsync::from_instance_config(&config)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let result: Result<serde_json::Value, _> =
+            runtime.block_on(client.json_response_body(&DummyEndpoint));
+        match result {
+            Err(crate::Error::AuthTokenRejected) => {}
+            other => return Err(format!("expected AuthTokenRejected, got {other:?}").into()),
+        }
+        assert_eq!(
+            join_test_server(server)?,
+            vec![RecordedRequest {
+                request_line: "GET /api/latest/monitoring/hosts HTTP/1.1".to_string(),
+                auth_token: Some("static-token".to_string()),
+            }],
+            "a static token should be used without any login and a 401 should not be retried"
         );
         Ok(())
     }

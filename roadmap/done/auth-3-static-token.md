@@ -2,7 +2,7 @@
 id: auth-3
 title: static long-lived token support
 topic: auth
-status: ready
+status: done
 blocked_by: [auth-2]
 ---
 
