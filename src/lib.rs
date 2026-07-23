@@ -1,4 +1,8 @@
 #![doc = include_str!("../README.md")]
+#![expect(
+    single_use_lifetimes,
+    reason = "endpoint structs hold Cow<'a, str> for cheap borrowed string parameters; the derive_builder expansion makes the lint fire even though the lifetime is used more than once"
+)]
 
 pub mod api;
 pub mod config;

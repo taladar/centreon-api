@@ -13,10 +13,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | --- | --- |
 | ideas | 5 |
 | ready | 5 |
-| blocked | 13 |
+| blocked | 12 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 7 |
+| done | 8 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,7 +31,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`auth-1`](ready/auth-1-login-logout.md) | — | ready |
+| — | [`auth-2`](ready/auth-2-token-refresh.md) | — | ready |
 | — | [`platform-1`](ready/platform-1-platform-versions.md) | — | ready |
 | — | [`query-1`](ready/query-1-pagination.md) | — | ready |
 | — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
@@ -62,8 +62,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 ### auth
 
-- [`auth-1`](ready/auth-1-login-logout.md) — login/logout types + explicit
-  login()/logout(), token storage (blocked by `core-5` (done))
+- [`auth-2`](ready/auth-2-token-refresh.md) — lazy ensure_token + 401/403
+  re-login-retry-once (blocked by `auth-1` (done))
 
 ### query
 
@@ -82,12 +82,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
   for integration tests
 
-## blocked (13)
+## blocked (12)
 
 ### auth
 
-- [`auth-2`](blocked/auth-2-token-refresh.md) — lazy ensure_token + 401/403
-  re-login-retry-once (blocked by `auth-1`)
 - [`auth-3`](blocked/auth-3-static-token.md) — static long-lived token support
   (blocked by `auth-2`)
 
@@ -132,7 +130,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (7)
+## done (8)
 
 ### scaffold
 
@@ -152,3 +150,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   QueryParams port from redmine-api (blocked by `core-1` (done))
 - [`core-5`](done/core-5-clients.md) — Centreon + CentreonAsync clients, request
   choke point, json_response_body (blocked by `core-2` (done), `core-4` (done))
+
+### auth
+
+- [`auth-1`](done/auth-1-login-logout.md) — login/logout types + explicit
+  login()/logout(), token storage (blocked by `core-5` (done))

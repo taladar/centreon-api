@@ -6,14 +6,17 @@
 //! and the [Centreon] (blocking) and [CentreonAsync] client objects used to
 //! actually talk to a Centreon instance
 
+pub mod auth;
+
 use std::borrow::Cow;
 use std::str::from_utf8;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::config::CentreonInstance;
+use crate::config::{CentreonAuth, CentreonInstance};
 
 /// A trait representing a parameter value.
 pub trait ParamValue<'a> {
@@ -296,6 +299,17 @@ fn log_response_body(response_body: &[u8]) {
     }
 }
 
+/// map an [`crate::Error::ApiError`] returned by the login endpoint to the
+/// more specific [`crate::Error::LoginFailed`], leaving other errors untouched
+fn login_error(e: crate::Error) -> crate::Error {
+    match e {
+        crate::Error::ApiError {
+            status, message, ..
+        } => crate::Error::LoginFailed { status, message },
+        other => other,
+    }
+}
+
 /// turn a non-2xx response status and body into [`crate::Error::ApiError`]
 ///
 /// Centreon error responses have a JSON body of the form
@@ -374,6 +388,13 @@ pub struct Centreon {
     /// the base URL for the Centreon API, including the `api/<version>/`
     /// path components
     api_url: Url,
+    /// the authentication information from the instance configuration
+    auth: CentreonAuth,
+    /// the cached session token, shared between clones of this client
+    ///
+    /// this is a std [RwLock] (not an async-aware one) and its guard is
+    /// never held across an await
+    token: Arc<RwLock<Option<String>>>,
 }
 
 impl Centreon {
@@ -404,6 +425,8 @@ impl Centreon {
         Ok(Self {
             client,
             api_url: api_url_from_instance_config(config)?,
+            auth: config.auth.clone(),
+            token: Arc::new(RwLock::new(None)),
         })
     }
 
@@ -436,6 +459,16 @@ impl Centreon {
         parameters.add_to_url(&mut url);
         tracing::debug!(%url, %method, "Calling Centreon");
         let req = self.client.request(method.clone(), url.clone());
+        let token = self
+            .token
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let req = if let Some(token) = token {
+            req.header("X-AUTH-TOKEN", token)
+        } else {
+            req
+        };
         let req = if let Some((mime, data)) = mime_type_and_body {
             log_request_body(mime, &data);
             req.header("Content-Type", mime).body(data)
@@ -502,6 +535,51 @@ impl Centreon {
             parse_json_response_body(&response_body)
         }
     }
+
+    /// explicitly log in and store the session token in the shared token cache
+    ///
+    /// for [CentreonAuth::Credentials] this calls the `POST login` endpoint
+    /// and caches the returned session token, for [CentreonAuth::StaticToken]
+    /// this just caches the configured token without any network traffic
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the web request fails or if the Centreon
+    /// API rejects the configured credentials
+    /// ([`crate::Error::LoginFailed`])
+    pub fn login(&self) -> Result<(), crate::Error> {
+        let token = match &self.auth {
+            CentreonAuth::Credentials { username, password } => {
+                let endpoint = auth::Login::builder()
+                    .login(username.as_str())
+                    .password(password.as_str())
+                    .build()?;
+                let response: auth::LoginResponse =
+                    self.json_response_body(&endpoint).map_err(login_error)?;
+                response.security.token
+            }
+            CentreonAuth::StaticToken { token } => token.clone(),
+        };
+        *self.token.write().unwrap_or_else(PoisonError::into_inner) = Some(token);
+        Ok(())
+    }
+
+    /// explicitly log out, deleting the session token on the server
+    ///
+    /// the shared token cache is cleared even if the logout request fails,
+    /// e.g. because the session token had already expired
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the web request fails or when the Centreon
+    /// API returns an error response, e.g. when no valid session token was
+    /// cached
+    pub fn logout(&self) -> Result<(), crate::Error> {
+        let result: Result<auth::LogoutResponse, crate::Error> =
+            self.json_response_body(&auth::Logout);
+        *self.token.write().unwrap_or_else(PoisonError::into_inner) = None;
+        result.map(|_| ())
+    }
 }
 
 /// the runtime client object for a Centreon instance (async variant)
@@ -512,6 +590,13 @@ pub struct CentreonAsync {
     /// the base URL for the Centreon API, including the `api/<version>/`
     /// path components
     api_url: Url,
+    /// the authentication information from the instance configuration
+    auth: CentreonAuth,
+    /// the cached session token, shared between clones of this client
+    ///
+    /// this is a std [RwLock] (not an async-aware one) and its guard is
+    /// never held across an await
+    token: Arc<RwLock<Option<String>>>,
 }
 
 impl CentreonAsync {
@@ -543,6 +628,8 @@ impl CentreonAsync {
         Ok(Self {
             client,
             api_url: api_url_from_instance_config(config)?,
+            auth: config.auth.clone(),
+            token: Arc::new(RwLock::new(None)),
         })
     }
 
@@ -575,6 +662,16 @@ impl CentreonAsync {
         parameters.add_to_url(&mut url);
         tracing::debug!(%url, %method, "Calling Centreon");
         let req = self.client.request(method.clone(), url.clone());
+        let token = self
+            .token
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let req = if let Some(token) = token {
+            req.header("X-AUTH-TOKEN", token)
+        } else {
+            req
+        };
         let req = if let Some((mime, data)) = mime_type_and_body {
             log_request_body(mime, &data);
             req.header("Content-Type", mime).body(data)
@@ -651,6 +748,53 @@ impl CentreonAsync {
         } else {
             parse_json_response_body(&response_body)
         }
+    }
+
+    /// explicitly log in and store the session token in the shared token cache
+    ///
+    /// for [CentreonAuth::Credentials] this calls the `POST login` endpoint
+    /// and caches the returned session token, for [CentreonAuth::StaticToken]
+    /// this just caches the configured token without any network traffic
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the web request fails or if the Centreon
+    /// API rejects the configured credentials
+    /// ([`crate::Error::LoginFailed`])
+    pub async fn login(&self) -> Result<(), crate::Error> {
+        let token = match &self.auth {
+            CentreonAuth::Credentials { username, password } => {
+                let endpoint = auth::Login::builder()
+                    .login(username.as_str())
+                    .password(password.as_str())
+                    .build()?;
+                let response: auth::LoginResponse = self
+                    .json_response_body(&endpoint)
+                    .await
+                    .map_err(login_error)?;
+                response.security.token
+            }
+            CentreonAuth::StaticToken { token } => token.clone(),
+        };
+        *self.token.write().unwrap_or_else(PoisonError::into_inner) = Some(token);
+        Ok(())
+    }
+
+    /// explicitly log out, deleting the session token on the server
+    ///
+    /// the shared token cache is cleared even if the logout request fails,
+    /// e.g. because the session token had already expired
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the web request fails or when the Centreon
+    /// API returns an error response, e.g. when no valid session token was
+    /// cached
+    pub async fn logout(&self) -> Result<(), crate::Error> {
+        let result: Result<auth::LogoutResponse, crate::Error> =
+            self.json_response_body(&auth::Logout).await;
+        *self.token.write().unwrap_or_else(PoisonError::into_inner) = None;
+        result.map(|_| ())
     }
 }
 
@@ -785,6 +929,47 @@ mod test {
             client.api_url.as_str(),
             "https://centreon.example.com/api/latest/"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_login_with_static_token_populates_shared_cache() -> Result<(), Box<dyn Error>> {
+        let config = test_instance_config();
+        let client = super::Centreon::from_instance_config(&config)?;
+        let clone = client.clone();
+        client.login()?;
+        let cached = clone
+            .token
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            cached,
+            Some("some-token".to_string()),
+            "login with a static token should populate the token cache shared with clones"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_login_error_maps_api_error_to_login_failed() -> Result<(), Box<dyn Error>> {
+        let error = super::login_error(crate::Error::ApiError {
+            status: reqwest::StatusCode::UNAUTHORIZED,
+            code: 401,
+            message: "Invalid credentials".to_string(),
+        });
+        match error {
+            crate::Error::LoginFailed { status, message } => {
+                assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+                assert_eq!(message, "Invalid credentials");
+            }
+            other => return Err(format!("expected LoginFailed, got {other:?}").into()),
+        }
+        let error = super::login_error(crate::Error::EmptyResponseBody(reqwest::StatusCode::OK));
+        match error {
+            crate::Error::EmptyResponseBody(_) => {}
+            other => return Err(format!("expected EmptyResponseBody, got {other:?}").into()),
+        }
         Ok(())
     }
 
