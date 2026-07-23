@@ -381,6 +381,11 @@ where
 }
 
 /// the runtime client object for a Centreon instance (blocking variant)
+///
+/// all request methods lazily log in when no session token is cached yet
+/// and, since Centreon session tokens idle-expire after about an hour,
+/// re-login and retry the request exactly once when it is rejected with a
+/// 401 or 403 status
 #[derive(Debug, Clone)]
 pub struct Centreon {
     /// the HTTP client to use
@@ -442,15 +447,16 @@ impl Centreon {
         Self::from_instance_config(&config)
     }
 
-    /// the common choke point all REST API calls go through, shared logic
-    /// between the methods below which differ in how they parse the response
-    /// body and how often they call this
-    fn rest(
+    /// perform a single HTTP request, attaching the given session token (if
+    /// any) as the `X-AUTH-TOKEN` header, without consulting the token cache
+    /// and without any lazy login or retry logic
+    fn rest_single_attempt(
         &self,
         method: Method,
         endpoint: &str,
-        parameters: QueryParams<'_>,
+        parameters: &QueryParams<'_>,
         mime_type_and_body: Option<(&'static str, Vec<u8>)>,
+        token: Option<&str>,
     ) -> Result<(reqwest::StatusCode, bytes::Bytes), crate::Error> {
         let mut url = self
             .api_url
@@ -459,11 +465,6 @@ impl Centreon {
         parameters.add_to_url(&mut url);
         tracing::debug!(%url, %method, "Calling Centreon");
         let req = self.client.request(method.clone(), url.clone());
-        let token = self
-            .token
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
         let req = if let Some(token) = token {
             req.header("X-AUTH-TOKEN", token)
         } else {
@@ -488,6 +489,80 @@ impl Centreon {
             return Err(error_response(status, &response_body));
         }
         Ok((status, response_body))
+    }
+
+    /// the common choke point all REST API calls go through, shared logic
+    /// between the methods below which differ in how they parse the response
+    /// body and how often they call this
+    ///
+    /// this ensures a session token is available (lazily logging in if the
+    /// cache is empty), attaches it as the `X-AUTH-TOKEN` header and, since
+    /// Centreon deletes session tokens that have been idle for about an
+    /// hour, invalidates the cached token when the response status is 401 or
+    /// 403, logs in again and retries the request exactly once
+    fn rest(
+        &self,
+        method: Method,
+        endpoint: &str,
+        parameters: QueryParams<'_>,
+        mime_type_and_body: Option<(&'static str, Vec<u8>)>,
+    ) -> Result<(reqwest::StatusCode, bytes::Bytes), crate::Error> {
+        let token = self.ensure_token()?;
+        let first_attempt = self.rest_single_attempt(
+            method.clone(),
+            endpoint,
+            &parameters,
+            mime_type_and_body.clone(),
+            Some(&token),
+        );
+        match first_attempt {
+            Err(crate::Error::ApiError { status, .. })
+                if status == reqwest::StatusCode::UNAUTHORIZED
+                    || status == reqwest::StatusCode::FORBIDDEN =>
+            {
+                tracing::debug!(
+                    "Centreon rejected the session token (status {status}), logging in again and retrying the request once"
+                );
+                {
+                    let mut cache = self.token.write().unwrap_or_else(PoisonError::into_inner);
+                    // only invalidate the token we used, another clone of
+                    // this client might have refreshed the cache already
+                    if cache.as_deref() == Some(token.as_str()) {
+                        *cache = None;
+                    }
+                }
+                let token = self
+                    .ensure_token()
+                    .map_err(|e| crate::Error::ReloginFailedAfterTokenExpiry(Box::new(e)))?;
+                self.rest_single_attempt(
+                    method,
+                    endpoint,
+                    &parameters,
+                    mime_type_and_body,
+                    Some(&token),
+                )
+            }
+            other => other,
+        }
+    }
+
+    /// return the cached session token, lazily logging in first to populate
+    /// the cache if it is empty
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the cache is empty and logging in fails
+    fn ensure_token(&self) -> Result<String, crate::Error> {
+        let cached = self
+            .token
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(token) = cached {
+            Ok(token)
+        } else {
+            self.login_and_cache()
+        }
     }
 
     /// use this with endpoints that have no response body, e.g. those just
@@ -536,11 +611,66 @@ impl Centreon {
         }
     }
 
+    /// single-attempt variant of [Self::json_response_body] that attaches
+    /// the given session token (if any) instead of consulting the token
+    /// cache and never logs in or retries, used by [Self::login] and
+    /// [Self::logout] which manage the token cache themselves
+    fn json_response_body_single_attempt<E, R>(
+        &self,
+        endpoint: &E,
+        token: Option<&str>,
+    ) -> Result<R, crate::Error>
+    where
+        E: Endpoint + ReturnsJsonResponse + NoPagination,
+        R: DeserializeOwned + std::fmt::Debug,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let parameters = endpoint.parameters();
+        let mime_type_and_body = endpoint.body()?;
+        let (status, response_body) =
+            self.rest_single_attempt(method, &path, &parameters, mime_type_and_body, token)?;
+        if response_body.is_empty() {
+            Err(crate::Error::EmptyResponseBody(status))
+        } else {
+            parse_json_response_body(&response_body)
+        }
+    }
+
+    /// log in with the configured authentication information, store the
+    /// fresh session token in the shared token cache and return it
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the web request fails or if the Centreon
+    /// API rejects the configured credentials
+    /// ([`crate::Error::LoginFailed`])
+    fn login_and_cache(&self) -> Result<String, crate::Error> {
+        let token = match &self.auth {
+            CentreonAuth::Credentials { username, password } => {
+                let endpoint = auth::Login::builder()
+                    .login(username.as_str())
+                    .password(password.as_str())
+                    .build()?;
+                let response: auth::LoginResponse = self
+                    .json_response_body_single_attempt(&endpoint, None)
+                    .map_err(login_error)?;
+                response.security.token
+            }
+            CentreonAuth::StaticToken { token } => token.clone(),
+        };
+        *self.token.write().unwrap_or_else(PoisonError::into_inner) = Some(token.clone());
+        Ok(token)
+    }
+
     /// explicitly log in and store the session token in the shared token cache
     ///
     /// for [CentreonAuth::Credentials] this calls the `POST login` endpoint
     /// and caches the returned session token, for [CentreonAuth::StaticToken]
     /// this just caches the configured token without any network traffic
+    ///
+    /// calling this explicitly is optional, all request methods lazily log
+    /// in when the token cache is empty
     ///
     /// # Errors
     ///
@@ -548,26 +678,14 @@ impl Centreon {
     /// API rejects the configured credentials
     /// ([`crate::Error::LoginFailed`])
     pub fn login(&self) -> Result<(), crate::Error> {
-        let token = match &self.auth {
-            CentreonAuth::Credentials { username, password } => {
-                let endpoint = auth::Login::builder()
-                    .login(username.as_str())
-                    .password(password.as_str())
-                    .build()?;
-                let response: auth::LoginResponse =
-                    self.json_response_body(&endpoint).map_err(login_error)?;
-                response.security.token
-            }
-            CentreonAuth::StaticToken { token } => token.clone(),
-        };
-        *self.token.write().unwrap_or_else(PoisonError::into_inner) = Some(token);
-        Ok(())
+        self.login_and_cache().map(|_| ())
     }
 
     /// explicitly log out, deleting the session token on the server
     ///
     /// the shared token cache is cleared even if the logout request fails,
-    /// e.g. because the session token had already expired
+    /// e.g. because the session token had already expired; unlike the other
+    /// request methods this never lazily logs in or retries
     ///
     /// # Errors
     ///
@@ -575,14 +693,23 @@ impl Centreon {
     /// API returns an error response, e.g. when no valid session token was
     /// cached
     pub fn logout(&self) -> Result<(), crate::Error> {
+        let token = self
+            .token
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         let result: Result<auth::LogoutResponse, crate::Error> =
-            self.json_response_body(&auth::Logout);
-        *self.token.write().unwrap_or_else(PoisonError::into_inner) = None;
+            self.json_response_body_single_attempt(&auth::Logout, token.as_deref());
         result.map(|_| ())
     }
 }
 
 /// the runtime client object for a Centreon instance (async variant)
+///
+/// all request methods lazily log in when no session token is cached yet
+/// and, since Centreon session tokens idle-expire after about an hour,
+/// re-login and retry the request exactly once when it is rejected with a
+/// 401 or 403 status
 #[derive(Debug, Clone)]
 pub struct CentreonAsync {
     /// the HTTP client to use
@@ -645,15 +772,16 @@ impl CentreonAsync {
         Self::from_instance_config(&config)
     }
 
-    /// the common choke point all REST API calls go through, shared logic
-    /// between the methods below which differ in how they parse the response
-    /// body and how often they call this
-    async fn rest(
+    /// perform a single HTTP request, attaching the given session token (if
+    /// any) as the `X-AUTH-TOKEN` header, without consulting the token cache
+    /// and without any lazy login or retry logic
+    async fn rest_single_attempt(
         &self,
         method: Method,
         endpoint: &str,
-        parameters: QueryParams<'_>,
+        parameters: &QueryParams<'_>,
         mime_type_and_body: Option<(&'static str, Vec<u8>)>,
+        token: Option<&str>,
     ) -> Result<(reqwest::StatusCode, bytes::Bytes), crate::Error> {
         let mut url = self
             .api_url
@@ -662,11 +790,6 @@ impl CentreonAsync {
         parameters.add_to_url(&mut url);
         tracing::debug!(%url, %method, "Calling Centreon");
         let req = self.client.request(method.clone(), url.clone());
-        let token = self
-            .token
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
         let req = if let Some(token) = token {
             req.header("X-AUTH-TOKEN", token)
         } else {
@@ -691,6 +814,84 @@ impl CentreonAsync {
             return Err(error_response(status, &response_body));
         }
         Ok((status, response_body))
+    }
+
+    /// the common choke point all REST API calls go through, shared logic
+    /// between the methods below which differ in how they parse the response
+    /// body and how often they call this
+    ///
+    /// this ensures a session token is available (lazily logging in if the
+    /// cache is empty), attaches it as the `X-AUTH-TOKEN` header and, since
+    /// Centreon deletes session tokens that have been idle for about an
+    /// hour, invalidates the cached token when the response status is 401 or
+    /// 403, logs in again and retries the request exactly once
+    async fn rest(
+        &self,
+        method: Method,
+        endpoint: &str,
+        parameters: QueryParams<'_>,
+        mime_type_and_body: Option<(&'static str, Vec<u8>)>,
+    ) -> Result<(reqwest::StatusCode, bytes::Bytes), crate::Error> {
+        let token = self.ensure_token().await?;
+        let first_attempt = self
+            .rest_single_attempt(
+                method.clone(),
+                endpoint,
+                &parameters,
+                mime_type_and_body.clone(),
+                Some(&token),
+            )
+            .await;
+        match first_attempt {
+            Err(crate::Error::ApiError { status, .. })
+                if status == reqwest::StatusCode::UNAUTHORIZED
+                    || status == reqwest::StatusCode::FORBIDDEN =>
+            {
+                tracing::debug!(
+                    "Centreon rejected the session token (status {status}), logging in again and retrying the request once"
+                );
+                {
+                    let mut cache = self.token.write().unwrap_or_else(PoisonError::into_inner);
+                    // only invalidate the token we used, another clone of
+                    // this client might have refreshed the cache already
+                    if cache.as_deref() == Some(token.as_str()) {
+                        *cache = None;
+                    }
+                }
+                let token = self
+                    .ensure_token()
+                    .await
+                    .map_err(|e| crate::Error::ReloginFailedAfterTokenExpiry(Box::new(e)))?;
+                self.rest_single_attempt(
+                    method,
+                    endpoint,
+                    &parameters,
+                    mime_type_and_body,
+                    Some(&token),
+                )
+                .await
+            }
+            other => other,
+        }
+    }
+
+    /// return the cached session token, lazily logging in first to populate
+    /// the cache if it is empty
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the cache is empty and logging in fails
+    async fn ensure_token(&self) -> Result<String, crate::Error> {
+        let cached = self
+            .token
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(token) = cached {
+            Ok(token)
+        } else {
+            self.login_and_cache().await
+        }
     }
 
     /// use this with endpoints that have no response body, e.g. those just
@@ -750,18 +951,46 @@ impl CentreonAsync {
         }
     }
 
-    /// explicitly log in and store the session token in the shared token cache
-    ///
-    /// for [CentreonAuth::Credentials] this calls the `POST login` endpoint
-    /// and caches the returned session token, for [CentreonAuth::StaticToken]
-    /// this just caches the configured token without any network traffic
+    /// single-attempt variant of [Self::json_response_body] that attaches
+    /// the given session token (if any) instead of consulting the token
+    /// cache and never logs in or retries, used by [Self::login] and
+    /// [Self::logout] which manage the token cache themselves
+    #[expect(
+        clippy::future_not_send,
+        reason = "Endpoint implementations are not required to be Sync; callers that need a Send future can add their own bounds"
+    )]
+    async fn json_response_body_single_attempt<E, R>(
+        &self,
+        endpoint: &E,
+        token: Option<&str>,
+    ) -> Result<R, crate::Error>
+    where
+        E: Endpoint + ReturnsJsonResponse + NoPagination,
+        R: DeserializeOwned + std::fmt::Debug,
+    {
+        let method = endpoint.method();
+        let path = endpoint.endpoint();
+        let parameters = endpoint.parameters();
+        let mime_type_and_body = endpoint.body()?;
+        let (status, response_body) = self
+            .rest_single_attempt(method, &path, &parameters, mime_type_and_body, token)
+            .await?;
+        if response_body.is_empty() {
+            Err(crate::Error::EmptyResponseBody(status))
+        } else {
+            parse_json_response_body(&response_body)
+        }
+    }
+
+    /// log in with the configured authentication information, store the
+    /// fresh session token in the shared token cache and return it
     ///
     /// # Errors
     ///
     /// this can return an error if the web request fails or if the Centreon
     /// API rejects the configured credentials
     /// ([`crate::Error::LoginFailed`])
-    pub async fn login(&self) -> Result<(), crate::Error> {
+    async fn login_and_cache(&self) -> Result<String, crate::Error> {
         let token = match &self.auth {
             CentreonAuth::Credentials { username, password } => {
                 let endpoint = auth::Login::builder()
@@ -769,21 +998,40 @@ impl CentreonAsync {
                     .password(password.as_str())
                     .build()?;
                 let response: auth::LoginResponse = self
-                    .json_response_body(&endpoint)
+                    .json_response_body_single_attempt(&endpoint, None)
                     .await
                     .map_err(login_error)?;
                 response.security.token
             }
             CentreonAuth::StaticToken { token } => token.clone(),
         };
-        *self.token.write().unwrap_or_else(PoisonError::into_inner) = Some(token);
-        Ok(())
+        *self.token.write().unwrap_or_else(PoisonError::into_inner) = Some(token.clone());
+        Ok(token)
+    }
+
+    /// explicitly log in and store the session token in the shared token cache
+    ///
+    /// for [CentreonAuth::Credentials] this calls the `POST login` endpoint
+    /// and caches the returned session token, for [CentreonAuth::StaticToken]
+    /// this just caches the configured token without any network traffic
+    ///
+    /// calling this explicitly is optional, all request methods lazily log
+    /// in when the token cache is empty
+    ///
+    /// # Errors
+    ///
+    /// this can return an error if the web request fails or if the Centreon
+    /// API rejects the configured credentials
+    /// ([`crate::Error::LoginFailed`])
+    pub async fn login(&self) -> Result<(), crate::Error> {
+        self.login_and_cache().await.map(|_| ())
     }
 
     /// explicitly log out, deleting the session token on the server
     ///
     /// the shared token cache is cleared even if the logout request fails,
-    /// e.g. because the session token had already expired
+    /// e.g. because the session token had already expired; unlike the other
+    /// request methods this never lazily logs in or retries
     ///
     /// # Errors
     ///
@@ -791,9 +1039,14 @@ impl CentreonAsync {
     /// API returns an error response, e.g. when no valid session token was
     /// cached
     pub async fn logout(&self) -> Result<(), crate::Error> {
-        let result: Result<auth::LogoutResponse, crate::Error> =
-            self.json_response_body(&auth::Logout).await;
-        *self.token.write().unwrap_or_else(PoisonError::into_inner) = None;
+        let token = self
+            .token
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let result: Result<auth::LogoutResponse, crate::Error> = self
+            .json_response_body_single_attempt(&auth::Logout, token.as_deref())
+            .await;
         result.map(|_| ())
     }
 }
@@ -818,6 +1071,162 @@ mod test {
 
         fn endpoint(&self) -> Cow<'static, str> {
             "monitoring/hosts".into()
+        }
+    }
+
+    impl super::ReturnsJsonResponse for DummyEndpoint {}
+    impl super::NoPagination for DummyEndpoint {}
+
+    /// how long the canned test HTTP server keeps waiting for the next
+    /// request before it gives up
+    const TEST_SERVER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// a request recorded by the canned test HTTP server
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct RecordedRequest {
+        /// the HTTP request line, e.g. `GET /api/latest/logout HTTP/1.1`
+        request_line: String,
+        /// the value of the `X-AUTH-TOKEN` header if it was present
+        auth_token: Option<String>,
+    }
+
+    /// a canned HTTP response served by the test HTTP server
+    struct CannedResponse {
+        /// the HTTP status line without the version, e.g. `200 OK`
+        status: &'static str,
+        /// the JSON response body
+        body: String,
+    }
+
+    /// a canned successful login response with the given session token
+    fn login_response(token: &str) -> CannedResponse {
+        CannedResponse {
+            status: "200 OK",
+            body: format!(
+                r#"{{"contact": {{"id": 3, "name": "Admin", "alias": "admin", "email": null, "is_admin": true}}, "security": {{"token": "{token}"}}}}"#
+            ),
+        }
+    }
+
+    /// a canned authentication error response with the given status line and
+    /// Centreon error code
+    fn auth_error_response(status: &'static str, code: i64) -> CannedResponse {
+        CannedResponse {
+            status,
+            body: format!(r#"{{"code": {code}, "message": "Session expired"}}"#),
+        }
+    }
+
+    /// read one HTTP request from the stream and answer it with the canned
+    /// response, returning the recorded request line and auth token header
+    fn serve_connection(
+        stream: std::net::TcpStream,
+        response: &CannedResponse,
+    ) -> Result<RecordedRequest, Box<dyn Error + Send + Sync>> {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        let mut reader = std::io::BufReader::new(stream);
+        let mut request_line = String::new();
+        reader.read_line(&mut request_line)?;
+        let request_line = request_line.trim_end().to_string();
+        if request_line.is_empty() {
+            return Err("connection closed before a request line was sent".into());
+        }
+        let mut auth_token = None;
+        let mut content_length = 0usize;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                let value = value.trim();
+                if name.eq_ignore_ascii_case("x-auth-token") {
+                    auth_token = Some(value.to_string());
+                } else if name.eq_ignore_ascii_case("content-length") {
+                    content_length = value.parse()?;
+                }
+            }
+        }
+        let mut request_body = vec![0u8; content_length];
+        reader.read_exact(&mut request_body)?;
+        let response_text = format!(
+            "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            response.status,
+            response.body.len(),
+            response.body,
+        );
+        reader.get_mut().write_all(response_text.as_bytes())?;
+        Ok(RecordedRequest {
+            request_line,
+            auth_token,
+        })
+    }
+
+    /// the join handle of a canned test HTTP server thread, yielding the
+    /// requests it recorded
+    type TestServerHandle = std::thread::JoinHandle<Vec<RecordedRequest>>;
+
+    /// spawn a canned HTTP server on a random localhost port that answers
+    /// one request per canned response (closing each connection afterwards)
+    /// and returns the base URL and a handle yielding the recorded requests
+    fn spawn_test_server(
+        responses: Vec<CannedResponse>,
+    ) -> Result<(String, TestServerHandle), Box<dyn Error>> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let handle = std::thread::spawn(move || {
+            let mut recorded = Vec::new();
+            let start = std::time::Instant::now();
+            let mut responses = responses.iter();
+            let mut next_response = responses.next();
+            while let Some(response) = next_response {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        if stream.set_nonblocking(false).is_err() {
+                            break;
+                        }
+                        match serve_connection(stream, response) {
+                            Ok(request) => recorded.push(request),
+                            Err(_) => break,
+                        }
+                        next_response = responses.next();
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        if start.elapsed() > TEST_SERVER_TIMEOUT {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+            recorded
+        });
+        Ok((url, handle))
+    }
+
+    /// collect the requests recorded by the test server thread
+    fn join_test_server(handle: TestServerHandle) -> Result<Vec<RecordedRequest>, Box<dyn Error>> {
+        match handle.join() {
+            Ok(recorded) => Ok(recorded),
+            Err(_) => Err("test server thread panicked".into()),
+        }
+    }
+
+    /// a config for a Centreon instance pointing at the given test server
+    /// URL using username/password credentials
+    fn test_server_config(url: &str) -> crate::config::CentreonInstance {
+        crate::config::CentreonInstance {
+            url: url.to_string(),
+            api_version: None,
+            ca_certificate: None,
+            auth: crate::config::CentreonAuth::Credentials {
+                username: "admin".to_string(),
+                password: "centreon".to_string(),
+            },
         }
     }
 
@@ -947,6 +1356,198 @@ mod test {
             cached,
             Some("some-token".to_string()),
             "login with a static token should populate the token cache shared with clones"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_ensure_token_lazily_caches_static_token() -> Result<(), Box<dyn Error>> {
+        let config = test_instance_config();
+        let client = super::Centreon::from_instance_config(&config)?;
+        assert_eq!(
+            client.ensure_token()?,
+            "some-token",
+            "ensure_token should return the configured static token"
+        );
+        let cached = client
+            .token
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            cached,
+            Some("some-token".to_string()),
+            "ensure_token should populate the token cache"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_lazy_login_and_relogin_retry_once() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![
+            login_response("token-1"),
+            auth_error_response("401 Unauthorized", 401),
+            login_response("token-2"),
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": []}"#.to_string(),
+            },
+        ])?;
+        let config = test_server_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let parsed: serde_json::Value = client.json_response_body(&DummyEndpoint)?;
+        assert_eq!(parsed, serde_json::json!({"result": []}));
+        assert_eq!(
+            join_test_server(server)?,
+            vec![
+                RecordedRequest {
+                    request_line: "POST /api/latest/login HTTP/1.1".to_string(),
+                    auth_token: None,
+                },
+                RecordedRequest {
+                    request_line: "GET /api/latest/monitoring/hosts HTTP/1.1".to_string(),
+                    auth_token: Some("token-1".to_string()),
+                },
+                RecordedRequest {
+                    request_line: "POST /api/latest/login HTTP/1.1".to_string(),
+                    auth_token: None,
+                },
+                RecordedRequest {
+                    request_line: "GET /api/latest/monitoring/hosts HTTP/1.1".to_string(),
+                    auth_token: Some("token-2".to_string()),
+                },
+            ],
+            "expected lazy login, a first attempt with the stale token, a re-login and one retry with the fresh token"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_second_auth_failure_after_relogin_is_not_retried_again() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![
+            login_response("token-1"),
+            auth_error_response("403 Forbidden", 403),
+            login_response("token-2"),
+            auth_error_response("403 Forbidden", 403),
+        ])?;
+        let config = test_server_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let result: Result<serde_json::Value, _> = client.json_response_body(&DummyEndpoint);
+        match result {
+            Err(crate::Error::ApiError { status, .. }) => {
+                assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
+            }
+            other => return Err(format!("expected ApiError, got {other:?}").into()),
+        }
+        assert_eq!(
+            join_test_server(server)?.len(),
+            4,
+            "the request should be retried exactly once after a re-login"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_relogin_failure_is_wrapped() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![
+            login_response("token-1"),
+            auth_error_response("401 Unauthorized", 401),
+            auth_error_response("401 Unauthorized", 401),
+        ])?;
+        let config = test_server_config(&url);
+        let client = super::Centreon::from_instance_config(&config)?;
+        let result: Result<serde_json::Value, _> = client.json_response_body(&DummyEndpoint);
+        match result {
+            Err(crate::Error::ReloginFailedAfterTokenExpiry(inner)) => match *inner {
+                crate::Error::LoginFailed { status, .. } => {
+                    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+                }
+                other => return Err(format!("expected LoginFailed, got {other:?}").into()),
+            },
+            other => {
+                return Err(
+                    format!("expected ReloginFailedAfterTokenExpiry, got {other:?}").into(),
+                );
+            }
+        }
+        assert_eq!(
+            join_test_server(server)?.len(),
+            3,
+            "no request retry should happen when the re-login itself fails"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_logout_uses_cached_token_and_clears_cache() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![CannedResponse {
+            status: "200 OK",
+            body: r#"{"message": "Successful logout"}"#.to_string(),
+        }])?;
+        let mut config = test_server_config(&url);
+        config.auth = crate::config::CentreonAuth::StaticToken {
+            token: "static-token".to_string(),
+        };
+        let client = super::Centreon::from_instance_config(&config)?;
+        client.login()?;
+        client.logout()?;
+        let cached = client
+            .token
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(cached, None, "logout should clear the token cache");
+        assert_eq!(
+            join_test_server(server)?,
+            vec![RecordedRequest {
+                request_line: "GET /api/latest/logout HTTP/1.1".to_string(),
+                auth_token: Some("static-token".to_string()),
+            }],
+            "logout should be the only request and carry the cached token"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_async_lazy_login_and_relogin_retry_once() -> Result<(), Box<dyn Error>> {
+        let (url, server) = spawn_test_server(vec![
+            login_response("token-1"),
+            auth_error_response("401 Unauthorized", 401),
+            login_response("token-2"),
+            CannedResponse {
+                status: "200 OK",
+                body: r#"{"result": []}"#.to_string(),
+            },
+        ])?;
+        let config = test_server_config(&url);
+        let client = super::CentreonAsync::from_instance_config(&config)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let parsed: serde_json::Value =
+            runtime.block_on(client.json_response_body(&DummyEndpoint))?;
+        assert_eq!(parsed, serde_json::json!({"result": []}));
+        assert_eq!(
+            join_test_server(server)?,
+            vec![
+                RecordedRequest {
+                    request_line: "POST /api/latest/login HTTP/1.1".to_string(),
+                    auth_token: None,
+                },
+                RecordedRequest {
+                    request_line: "GET /api/latest/monitoring/hosts HTTP/1.1".to_string(),
+                    auth_token: Some("token-1".to_string()),
+                },
+                RecordedRequest {
+                    request_line: "POST /api/latest/login HTTP/1.1".to_string(),
+                    auth_token: None,
+                },
+                RecordedRequest {
+                    request_line: "GET /api/latest/monitoring/hosts HTTP/1.1".to_string(),
+                    auth_token: Some("token-2".to_string()),
+                },
+            ],
+            "expected lazy login, a first attempt with the stale token, a re-login and one retry with the fresh token"
         );
         Ok(())
     }

@@ -2,7 +2,7 @@
 id: auth-2
 title: lazy ensure_token + 401/403 re-login-retry-once
 topic: auth
-status: ready
+status: done
 blocked_by: [auth-1]
 ---
 

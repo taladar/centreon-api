@@ -13,10 +13,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | --- | --- |
 | ideas | 5 |
 | ready | 5 |
-| blocked | 12 |
+| blocked | 11 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 8 |
+| done | 9 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,7 +31,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`auth-2`](ready/auth-2-token-refresh.md) | — | ready |
+| — | [`auth-3`](ready/auth-3-static-token.md) | — | ready |
 | — | [`platform-1`](ready/platform-1-platform-versions.md) | — | ready |
 | — | [`query-1`](ready/query-1-pagination.md) | — | ready |
 | — | [`query-2`](ready/query-2-search-dsl.md) | — | ready |
@@ -62,8 +62,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 ### auth
 
-- [`auth-2`](ready/auth-2-token-refresh.md) — lazy ensure_token + 401/403
-  re-login-retry-once (blocked by `auth-1` (done))
+- [`auth-3`](ready/auth-3-static-token.md) — static long-lived token support
+  (blocked by `auth-2` (done))
 
 ### query
 
@@ -82,12 +82,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
   for integration tests
 
-## blocked (12)
-
-### auth
-
-- [`auth-3`](blocked/auth-3-static-token.md) — static long-lived token support
-  (blocked by `auth-2`)
+## blocked (11)
 
 ### query
 
@@ -97,7 +92,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 ### monitoring
 
 - [`monitoring-1`](blocked/monitoring-1-resources-listing.md) —
-  monitoring/resources listing (blocked by `query-1`, `query-2`, `auth-2`)
+  monitoring/resources listing (blocked by `query-1`, `query-2`, `auth-2`
+  (done))
 - [`monitoring-2`](blocked/monitoring-2-acknowledgements.md) — acknowledgements
   (list + create host/service) (blocked by `monitoring-1`)
 - [`monitoring-3`](blocked/monitoring-3-downtimes.md) — downtimes (list +
@@ -106,7 +102,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 ### config
 
 - [`config-1`](blocked/config-1-config-hosts-read.md) — configuration hosts read
-  (blocked by `query-1`, `query-2`, `auth-2`)
+  (blocked by `query-1`, `query-2`, `auth-2` (done))
 - [`config-2`](blocked/config-2-config-groups-read.md) — host groups + service
   groups read (blocked by `config-1`)
 - [`config-3`](blocked/config-3-config-services-read.md) — services read
@@ -130,7 +126,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (8)
+## done (9)
 
 ### scaffold
 
@@ -155,3 +151,5 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 - [`auth-1`](done/auth-1-login-logout.md) — login/logout types + explicit
   login()/logout(), token storage (blocked by `core-5` (done))
+- [`auth-2`](done/auth-2-token-refresh.md) — lazy ensure_token + 401/403
+  re-login-retry-once (blocked by `auth-1` (done))

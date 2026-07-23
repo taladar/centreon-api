@@ -33,6 +33,7 @@ url = { version = "2.5.8" }
 
 [dev-dependencies]
 pretty_assertions = { version = "1.4.1" }
+tokio = { version = "1.53.1", features = ["net", "rt", "time"] }
 
 [profile.release]
 # do not strip debug info from release builds, useful for debugging those, cargo-flamegraph profiling or similar use cases
