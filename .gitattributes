@@ -1,0 +1,5 @@
+# Roadmap item files are Markdown beginning with a `---` YAML front-matter
+# block; a whole-file yamllint cannot pass on them (the body is Markdown) and
+# rumdl runs via --stdin without the roadmap context. The front matter and
+# cross-references are validated by `python3 roadmap/index.py --check` instead.
+roadmap/**/*.md skipchecks=yaml:::yamllint;;;markdown[[space]]with[[space]]frontmatter,[[space]]validated[[space]]by[[space]]index.py|markdown:::rumdl;;;roadmap[[space]]items[[space]]validated[[space]]by[[space]]index.py
