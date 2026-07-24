@@ -7,6 +7,8 @@
 pub mod api;
 pub mod config;
 pub mod error;
+#[cfg(test)]
+mod fixture_tests;
 pub mod search;
 pub mod serde;
 

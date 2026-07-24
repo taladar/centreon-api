@@ -1,0 +1,19 @@
+{
+  "result": [
+    {
+      "name": "MySQL-Servers",
+      "alias": "All MySQL Servers",
+      "geo_coords": "48.51,2.20",
+      "comment": "string",
+      "is_activated": false,
+      "id": 1
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 10,
+    "search": {},
+    "sort_by": {},
+    "total": 1
+  }
+}

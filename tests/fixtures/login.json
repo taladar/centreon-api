@@ -1,0 +1,12 @@
+{
+  "contact": {
+    "id": 3,
+    "name": "Admin",
+    "alias": "admin",
+    "email": "admin@localhost.com",
+    "is_admin": true
+  },
+  "security": {
+    "token": "9ed937d3911d212eae59300ac6977352"
+  }
+}

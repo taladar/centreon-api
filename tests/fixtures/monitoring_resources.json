@@ -1,0 +1,124 @@
+{
+  "result": [
+    {
+      "uuid": "h13-s21",
+      "type": "service",
+      "short_type": "s",
+      "id": 12,
+      "host_id": 12,
+      "service_id": 12,
+      "name": "Ping",
+      "alias": null,
+      "fqdn": null,
+      "links": {
+        "uris": {
+          "configuration": "/centreon/main.php?p=60101&o=c&host_id=11",
+          "logs": "/centreon/main.php?p=20301&h=11",
+          "reporting": "/centreon/main.php?p=307&host=11"
+        },
+        "endpoints": {
+          "details": "/centreon/api/latest/monitoring/resources/hosts/11",
+          "timeline": "/centreon/api/latest/monitoring/hosts/11/timeline",
+          "status_graph": null,
+          "performance_graph": null,
+          "acknowledgement": "/centreon/api/latest/monitoring/hosts/11/acknowledgements?limit=1",
+          "downtime": "/centreon/api/latest/monitoring/hosts/11/downtimes?search=%7B%22%24and%22:%5B%7B%22start_time%22:%7B%22%24lt%22:1599655905%7D,%22end_time%22:%7B%22%24gt%22:1599655905%7D,%220%22:%7B%22%24or%22:%7B%22is_cancelled%22:%7B%22%24neq%22:1%7D,%22deletion_time%22:%7B%22%24gt%22:1599655905%7D%7D%7D%7D%5D%7D",
+          "notification_policy": "/centreon/api/latest/configurations/hosts/11/notification-policy",
+          "check": "/centreon/api/latest/monitoring/hosts/17/services/23/check",
+          "forced_check": "/centreon/api/latest/monitoring/hosts/17/services/23/check",
+          "metrics": "/centreon/api/latest/monitoring/hosts/17/services/23/metrics"
+        },
+        "externals": {
+          "action_url": "http://mediawiki/resource/name",
+          "notes": {
+            "url": "http://mediawiki/resource/name",
+            "label": "How to turn back on the server"
+          }
+        }
+      },
+      "monitoring_server_name": "Central",
+      "icon": {
+        "id": 12,
+        "name": "memory",
+        "url": "/media/memory.png"
+      },
+      "parent": {
+        "type": "host",
+        "short_type": "h",
+        "id": 12,
+        "name": "Central",
+        "alias": "Host",
+        "fqdn": "127.0.0.1",
+        "links": {
+          "uris": {
+            "configuration": "/centreon/main.php?p=60101&o=c&host_id=11",
+            "logs": "/centreon/main.php?p=20301&h=11",
+            "reporting": "/centreon/main.php?p=307&host=11"
+          },
+          "endpoints": {
+            "details": "/centreon/api/latest/monitoring/resources/hosts/11",
+            "timeline": "/centreon/api/latest/monitoring/hosts/11/timeline",
+            "status_graph": null,
+            "performance_graph": null,
+            "acknowledgement": "/centreon/api/latest/monitoring/hosts/11/acknowledgements?limit=1",
+            "downtime": "/centreon/api/latest/monitoring/hosts/11/downtimes?search=%7B%22%24and%22:%5B%7B%22start_time%22:%7B%22%24lt%22:1599655905%7D,%22end_time%22:%7B%22%24gt%22:1599655905%7D,%220%22:%7B%22%24or%22:%7B%22is_cancelled%22:%7B%22%24neq%22:1%7D,%22deletion_time%22:%7B%22%24gt%22:1599655905%7D%7D%7D%7D%5D%7D",
+            "notification_policy": "/centreon/api/latest/configurations/hosts/11/notification-policy",
+            "check": "/centreon/api/latest/monitoring/hosts/17/services/23/check",
+            "forced_check": "/centreon/api/latest/monitoring/hosts/17/services/23/check",
+            "metrics": "/centreon/api/latest/monitoring/hosts/17/services/23/metrics"
+          },
+          "externals": {
+            "action_url": "http://mediawiki/resource/name",
+            "notes": {
+              "url": "http://mediawiki/resource/name",
+              "label": "How to turn back on the server"
+            }
+          }
+        },
+        "status": {
+          "code": 0,
+          "name": "UP",
+          "severity_code": 1
+        }
+      },
+      "status": {
+        "code": 0,
+        "name": "UP",
+        "severity_code": 1
+      },
+      "is_in_downtime": false,
+      "is_acknowledged": false,
+      "duration": "2h 3m",
+      "last_status_change": "2023-01-06T12:00:00+01:00",
+      "last_time_with_no_issue": "2023-01-06T12:00:00+01:00",
+      "tries": "3/3 (H)",
+      "last_check": "1h 45m",
+      "information": "OK - Ping is ok",
+      "has_active_checks_enabled": true,
+      "has_passive_checks_enabled": true,
+      "performance_data": "rta=0.025ms;200.000;400.000;0; rtmax=0.061ms;;;; rtmin=0.015ms;;;; pl=0%;20;50;0;100 ",
+      "is_notification_enabled": false,
+      "severity": {
+        "type": "service",
+        "id": 1,
+        "name": "Priority 1",
+        "icon": {
+          "id": 1,
+          "name": "applications-monitoring-centreon-central-centreon-128-2.png",
+          "url": "/centreon/img/media/ppm/applications-monitoring-centreon-central-centreon-128-2.png"
+        }
+      },
+      "extra": [
+        {}
+      ]
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 10,
+    "search": {},
+    "sort_by": {},
+    "total": 1,
+    "is_approximate": false
+  }
+}

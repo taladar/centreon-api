@@ -1,0 +1,29 @@
+{
+  "result": [
+    {
+      "id": 329,
+      "author_id": 3,
+      "author_name": "admin",
+      "host_id": 12,
+      "comment": "Downtime set by admin",
+      "duration": 7200,
+      "entry_time": "2023-01-06T12:00:00+01:00",
+      "start_time": "2023-01-06T12:00:00+01:00",
+      "end_time": "2023-01-06T12:00:00+01:00",
+      "deletion_time": null,
+      "actual_start_time": "2023-01-06T12:00:00+01:00",
+      "actual_end_time": null,
+      "is_started": true,
+      "is_cancelled": false,
+      "is_fixed": true,
+      "service_id": 5
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 10,
+    "search": {},
+    "sort_by": {},
+    "total": 1
+  }
+}

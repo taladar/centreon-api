@@ -360,7 +360,7 @@ fn error_response(status: reqwest::StatusCode, response_body: &[u8]) -> crate::E
 
 /// deserialize a 2xx JSON response body via [serde_path_to_error] and log the
 /// offending fragment of the response on failure
-fn parse_json_response_body<R>(response_body: &[u8]) -> Result<R, crate::Error>
+pub(crate) fn parse_json_response_body<R>(response_body: &[u8]) -> Result<R, crate::Error>
 where
     R: DeserializeOwned + std::fmt::Debug,
 {
@@ -415,7 +415,7 @@ fn pagination_meta_u64(
 
 /// parse the `{"result": [...], "meta": {...}}` wrapper Centreon returns for
 /// pageable endpoints into a [ResponsePage]
-fn parse_pageable_response_body<R>(
+pub(crate) fn parse_pageable_response_body<R>(
     status: reqwest::StatusCode,
     response_body: &[u8],
 ) -> Result<ResponsePage<R>, crate::Error>

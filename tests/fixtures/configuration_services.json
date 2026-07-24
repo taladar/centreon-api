@@ -1,0 +1,54 @@
+{
+  "result": [
+    {
+      "id": 1,
+      "name": "generic-service",
+      "hosts": [
+        {
+          "id": 12,
+          "name": "entity-name"
+        }
+      ],
+      "service_template": {
+        "id": 12,
+        "name": "entity-name"
+      },
+      "check_timeperiod": {
+        "id": 12,
+        "name": "entity-name"
+      },
+      "notification_timeperiod": {
+        "id": 12,
+        "name": "entity-name"
+      },
+      "severity": {
+        "id": 12,
+        "name": "entity-name"
+      },
+      "categories": [
+        {
+          "id": 12,
+          "name": "entity-name"
+        }
+      ],
+      "groups": [
+        {
+          "id": 12,
+          "name": "sg-name",
+          "host_id": 12,
+          "host_name": "host-name"
+        }
+      ],
+      "normal_check_interval": 0,
+      "retry_check_interval": 0,
+      "is_activated": true
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 10,
+    "search": {},
+    "sort_by": {},
+    "total": 1
+  }
+}

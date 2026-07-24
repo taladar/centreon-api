@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 3 |
+| ready | 2 |
 | blocked | 2 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 20 |
+| done | 21 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -32,7 +32,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
 | — | [`docs-1`](ready/docs-1-readme-capability-matrix.md) | — | ready |
-| — | [`testing-1`](ready/testing-1-fixture-tests.md) | — | ready |
 | — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
 
 ## ideas (5)
@@ -56,13 +55,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (3)
+## ready (2)
 
 ### testing
 
-- [`testing-1`](ready/testing-1-fixture-tests.md) — fixture tests: canned JSON
-  from OpenAPI spec examples + DSL serialization (blocked by `query-2` (done),
-  `core-5` (done))
 - [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
   for integration tests
 
@@ -81,9 +77,9 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 ### release
 
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
-  via release.sh (blocked by `docs-1`, `testing-1`)
+  via release.sh (blocked by `docs-1`, `testing-1` (done))
 
-## done (20)
+## done (21)
 
 ### scaffold
 
@@ -145,3 +141,9 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   groups read (blocked by `config-1` (done))
 - [`config-3`](done/config-3-config-services-read.md) — services read (blocked
   by `config-1` (done))
+
+### testing
+
+- [`testing-1`](done/testing-1-fixture-tests.md) — fixture tests: canned JSON
+  from OpenAPI spec examples + DSL serialization (blocked by `query-2` (done),
+  `core-5` (done))

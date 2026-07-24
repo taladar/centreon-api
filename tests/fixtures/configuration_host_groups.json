@@ -1,0 +1,25 @@
+{
+  "result": [
+    {
+      "name": "MySQL-Servers",
+      "alias": "All MySQL Servers",
+      "notes": "my notes",
+      "notes_url": "notes url",
+      "action_url": "action url",
+      "icon_id": 1,
+      "icon_map_id": 1,
+      "geo_coords": "48.51,2.20",
+      "rrd": 2,
+      "comment": "string",
+      "is_activated": false,
+      "id": 1
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 10,
+    "search": {},
+    "sort_by": {},
+    "total": 1
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "result": [
+    {
+      "id": 1,
+      "name": "Centreon-Server",
+      "alias": "",
+      "address": "127.0.0.1",
+      "monitoring_server": {
+        "id": 1,
+        "name": "Central"
+      },
+      "templates": [
+        {
+          "id": 2,
+          "name": "generic-host"
+        }
+      ],
+      "normal_check_interval": 5,
+      "retry_check_interval": 1,
+      "notification_timeperiod": {
+        "id": 1,
+        "name": "24x7"
+      },
+      "check_timeperiod": {
+        "id": 1,
+        "name": "24x7"
+      },
+      "severity": {
+        "id": 1,
+        "name": "Priority 1"
+      },
+      "categories": [
+        {
+          "id": 1,
+          "name": "host-category-name"
+        }
+      ],
+      "groups": [
+        {
+          "id": 1,
+          "name": "host-group-name"
+        }
+      ],
+      "is_activated": false
+    }
+  ],
+  "meta": {
+    "page": 1,
+    "limit": 10,
+    "search": {},
+    "sort_by": {},
+    "total": 1
+  }
+}
