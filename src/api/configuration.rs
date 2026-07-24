@@ -1,6 +1,7 @@
 //! Configuration endpoints of the Centreon REST API, currently
 //! `GET configuration/hosts` which lists the configured hosts,
-//! `GET configuration/hosts/groups` which lists the configured host groups
+//! `GET configuration/hosts/groups` which lists the configured host groups,
+//! `GET configuration/services` which lists the configured services
 //! and `GET configuration/services/groups` which lists the configured
 //! service groups
 //!
@@ -19,7 +20,8 @@ use crate::search::{Search, SortBy};
 
 /// a reference to another configuration object by id and name, used for the
 /// monitoring server, templates, timeperiods, severity, categories and
-/// groups of a [Host]
+/// groups of a [Host] and the hosts, service template, timeperiods,
+/// severity and categories of a [Service]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ObjectRef {
     /// the id of the referenced configuration object
@@ -342,10 +344,138 @@ pub struct ServiceGroup {
     pub is_activated: bool,
 }
 
+/// The endpoint for `GET configuration/services`, listing the configured
+/// services.
+///
+/// This is a [Pageable] endpoint, use it with
+/// `json_response_body_page`, `json_response_body_all_pages`,
+/// `json_response_body_all_pages_iter` (blocking) or
+/// `json_response_body_all_pages_stream` (async) and [Service] as the
+/// result type.
+///
+/// The fields available to [Search] expressions and [SortBy] are: `name`,
+/// `host.id`, `host.name`, `category.id`, `category.name`, `severity.id`,
+/// `severity.name`, `group.id`, `group.name`, `hostgroup.id`,
+/// `hostgroup.name`, `hostcategory.id` and `hostcategory.name`.
+///
+/// ```
+/// use centreon_api::api::configuration::ListServices;
+/// use centreon_api::search::{Search, SortBy};
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = ListServices::builder()
+///     .search(Search::like("host.name", "%web%"))
+///     .sort_by(vec![SortBy::ascending("name")])
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Default, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct ListServices {
+    /// only return services matching this search expression
+    #[builder(default, setter(strip_option))]
+    search: Option<Search>,
+    /// return the services sorted by these criteria, in slice order of
+    /// priority
+    #[builder(default)]
+    sort_by: Vec<SortBy>,
+}
+
+impl ListServices {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> ListServicesBuilder {
+        ListServicesBuilder::default()
+    }
+}
+
+impl Endpoint for ListServices {
+    fn method(&self) -> Method {
+        Method::GET
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        "configuration/services".into()
+    }
+
+    fn parameters(&self) -> QueryParams<'_> {
+        let mut params = QueryParams::default();
+        params.push_opt("search", self.search.as_ref());
+        if !self.sort_by.is_empty() {
+            params.push("sort_by", self.sort_by.as_slice());
+        }
+        params
+    }
+}
+
+impl ReturnsJsonResponse for ListServices {}
+impl Pageable for ListServices {}
+
+/// a reference to a service group a [Service] belongs to, including the
+/// host through which the service is a member since a service can be
+/// linked to several hosts
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ServiceGroupRef {
+    /// the id of the service group
+    pub id: u64,
+    /// the name of the service group
+    pub name: String,
+    /// the id of the host whose service is in the service group
+    #[serde(default)]
+    pub host_id: Option<u64>,
+    /// the name of the host whose service is in the service group
+    #[serde(default)]
+    pub host_name: Option<String>,
+}
+
+/// a configured service as returned by [ListServices], following the
+/// `FindServicesResponse` schema of the Centreon OpenAPI spec
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Service {
+    /// the id of the service
+    pub id: u64,
+    /// the name of the service
+    pub name: String,
+    /// the hosts the service is linked to
+    #[serde(default)]
+    pub hosts: Vec<ObjectRef>,
+    /// the service template the service is based on
+    #[serde(default)]
+    pub service_template: Option<ObjectRef>,
+    /// the timeperiod during which the service is checked
+    #[serde(default)]
+    pub check_timeperiod: Option<ObjectRef>,
+    /// the timeperiod during which notifications are sent for the service
+    #[serde(default)]
+    pub notification_timeperiod: Option<ObjectRef>,
+    /// the severity assigned to the service
+    #[serde(default)]
+    pub severity: Option<ObjectRef>,
+    /// the service categories the service belongs to
+    #[serde(default)]
+    pub categories: Vec<ObjectRef>,
+    /// the service groups the service belongs to, per host the service is
+    /// linked to
+    #[serde(default)]
+    pub groups: Vec<ServiceGroupRef>,
+    /// the number of time units (60 seconds with the default time unit)
+    /// between regularly scheduled checks of the service
+    #[serde(default)]
+    pub normal_check_interval: Option<u64>,
+    /// the number of time units (60 seconds with the default time unit) to
+    /// wait before scheduling a re-check after a non-OK state was detected
+    #[serde(default)]
+    pub retry_check_interval: Option<u64>,
+    /// whether the service is activated
+    pub is_activated: bool,
+}
+
 #[cfg(test)]
 mod test {
     use super::{
-        Host, HostGroup, ListHostGroups, ListHosts, ListServiceGroups, ObjectRef, ServiceGroup,
+        Host, HostGroup, ListHostGroups, ListHosts, ListServiceGroups, ListServices, ObjectRef,
+        Service, ServiceGroup, ServiceGroupRef,
     };
     use crate::api::Endpoint as _;
     use crate::search::{Search, SortBy};
@@ -786,6 +916,194 @@ mod test {
                 alias: None,
                 geo_coords: None,
                 comment: None,
+                is_activated: false,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_services_endpoint_defaults() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListServices::builder().build()?;
+        assert_eq!(endpoint.method(), Method::GET);
+        assert_eq!(endpoint.endpoint(), "configuration/services");
+        assert!(
+            endpoint.body()?.is_none(),
+            "list services should not have a request body"
+        );
+        let mut url = url::Url::parse("https://example.com/centreon/api/latest/")?;
+        url = url.join(&endpoint.endpoint())?;
+        endpoint.parameters().add_to_url(&mut url);
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/centreon/api/latest/configuration/services",
+            "an unfiltered listing should not have any query parameters"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_services_parameters() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListServices::builder()
+            .search(Search::like("host.name", "%web%"))
+            .sort_by(vec![
+                SortBy::ascending("host.name"),
+                SortBy::ascending("name"),
+            ])
+            .build()?;
+        let mut url =
+            url::Url::parse("https://example.com/centreon/api/latest/configuration/services")?;
+        endpoint.parameters().add_to_url(&mut url);
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (
+                    "search".to_string(),
+                    r#"{"host.name":{"$lk":"%web%"}}"#.to_string()
+                ),
+                (
+                    "sort_by".to_string(),
+                    r#"{"host.name":"ASC","name":"ASC"}"#.to_string()
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    /// a service based on the field examples of the `FindServicesResponse`
+    /// schema in the Centreon OpenAPI spec
+    /// (`Configuration/Service/Schema/FindServicesResponse.yaml` in
+    /// `centreon/doc/API/latest/onPremise`)
+    #[test]
+    fn test_parse_service() -> Result<(), Box<dyn Error>> {
+        let parsed: Service = serde_json::from_str(
+            r#"
+            {
+                "id": 1,
+                "name": "generic-service",
+                "hosts": [
+                    {
+                        "id": 1,
+                        "name": "Centreon-Server"
+                    }
+                ],
+                "service_template": {
+                    "id": 2,
+                    "name": "Ping-LAN"
+                },
+                "check_timeperiod": {
+                    "id": 1,
+                    "name": "24x7"
+                },
+                "notification_timeperiod": {
+                    "id": 1,
+                    "name": "24x7"
+                },
+                "severity": {
+                    "id": 1,
+                    "name": "Priority 1"
+                },
+                "categories": [
+                    {
+                        "id": 1,
+                        "name": "service-category-name"
+                    }
+                ],
+                "groups": [
+                    {
+                        "id": 12,
+                        "name": "sg-name",
+                        "host_id": 12,
+                        "host_name": "host-name"
+                    }
+                ],
+                "normal_check_interval": 5,
+                "retry_check_interval": 1,
+                "is_activated": true
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            Service {
+                id: 1,
+                name: "generic-service".to_string(),
+                hosts: vec![ObjectRef {
+                    id: 1,
+                    name: "Centreon-Server".to_string(),
+                }],
+                service_template: Some(ObjectRef {
+                    id: 2,
+                    name: "Ping-LAN".to_string(),
+                }),
+                check_timeperiod: Some(ObjectRef {
+                    id: 1,
+                    name: "24x7".to_string(),
+                }),
+                notification_timeperiod: Some(ObjectRef {
+                    id: 1,
+                    name: "24x7".to_string(),
+                }),
+                severity: Some(ObjectRef {
+                    id: 1,
+                    name: "Priority 1".to_string(),
+                }),
+                categories: vec![ObjectRef {
+                    id: 1,
+                    name: "service-category-name".to_string(),
+                }],
+                groups: vec![ServiceGroupRef {
+                    id: 12,
+                    name: "sg-name".to_string(),
+                    host_id: Some(12),
+                    host_name: Some("host-name".to_string()),
+                }],
+                normal_check_interval: Some(5),
+                retry_check_interval: Some(1),
+                is_activated: true,
+            }
+        );
+        Ok(())
+    }
+
+    /// a service with only the always-present fields and explicit nulls
+    /// for the nullable ones, checking that all the optional fields
+    /// default correctly
+    #[test]
+    fn test_parse_minimal_service() -> Result<(), Box<dyn Error>> {
+        let parsed: Service = serde_json::from_str(
+            r#"
+            {
+                "id": 42,
+                "name": "minimal-service",
+                "hosts": [],
+                "service_template": null,
+                "check_timeperiod": null,
+                "notification_timeperiod": null,
+                "severity": null,
+                "categories": [],
+                "groups": [],
+                "normal_check_interval": null,
+                "retry_check_interval": null,
+                "is_activated": false
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            Service {
+                id: 42,
+                name: "minimal-service".to_string(),
+                hosts: vec![],
+                service_template: None,
+                check_timeperiod: None,
+                notification_timeperiod: None,
+                severity: None,
+                categories: vec![],
+                groups: vec![],
+                normal_check_interval: None,
+                retry_check_interval: None,
                 is_activated: false,
             }
         );

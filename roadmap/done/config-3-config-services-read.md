@@ -2,7 +2,7 @@
 id: config-3
 title: services read
 topic: config
-status: ready
+status: done
 blocked_by: [config-1]
 ---
 
