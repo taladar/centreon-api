@@ -13,10 +13,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | --- | --- |
 | ideas | 5 |
 | ready | 2 |
-| blocked | 1 |
+| blocked | 0 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 22 |
+| done | 23 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -32,7 +32,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
 | — | [`release-1`](ready/release-1-first-publish.md) | — | ready |
-| — | [`testing-2`](ready/testing-2-podman-container.md) | — | ready |
+| — | [`testing-3`](ready/testing-3-live-test-convention.md) | — | ready |
 
 ## ideas (5)
 
@@ -59,22 +59,15 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 ### testing
 
-- [`testing-2`](ready/testing-2-podman-container.md) — podman Centreon container
-  for integration tests
+- [`testing-3`](ready/testing-3-live-test-convention.md) — live-test convention
+  wired to container (blocked by `testing-2` (done))
 
 ### release
 
 - [`release-1`](ready/release-1-first-publish.md) — first crates.io publish via
   release.sh (blocked by `docs-1` (done), `testing-1` (done))
 
-## blocked (1)
-
-### testing
-
-- [`testing-3`](blocked/testing-3-live-test-convention.md) — live-test
-  convention wired to container (blocked by `testing-2`)
-
-## done (22)
+## done (23)
 
 ### scaffold
 
@@ -142,6 +135,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`testing-1`](done/testing-1-fixture-tests.md) — fixture tests: canned JSON
   from OpenAPI spec examples + DSL serialization (blocked by `query-2` (done),
   `core-5` (done))
+- [`testing-2`](done/testing-2-podman-container.md) — podman Centreon container
+  for integration tests
 
 ### docs
 

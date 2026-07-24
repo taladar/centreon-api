@@ -8,3 +8,7 @@ bom.xml
 perf.data
 perf.data.old
 flamegraph.svg
+
+# local Centreon instance config for the live integration tests, written by
+# containers/centreon/up.sh (CENTREON_TEST_INSTANCE_CONFIG); never committed
+*_instance.toml

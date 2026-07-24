@@ -2,7 +2,7 @@
 id: testing-2
 title: podman Centreon container for integration tests
 topic: testing
-status: ready
+status: done
 ---
 
 Set up a local podman Centreon (centreon-web + database) container as the

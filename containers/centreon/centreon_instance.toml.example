@@ -1,0 +1,26 @@
+# Example instance config for the live integration tests, matching the container
+# brought up by ./up.sh. up.sh writes an identical file to
+# containers/centreon/centreon_test_instance.toml (git-excluded); this checked-in
+# copy documents the format and lets you point at a different instance by hand.
+#
+# The live tests read the path in the CENTREON_TEST_INSTANCE_CONFIG environment
+# variable, e.g.:
+#   CENTREON_TEST_INSTANCE_CONFIG=containers/centreon/centreon_test_instance.toml \
+#       cargo test -- --ignored
+
+# Base URL of centreon-web, WITHOUT the trailing `api/<version>` segment.
+url = "http://localhost:8080/centreon"
+
+# API version path segment. Centreon only accepts "latest", "beta", "v<major>"
+# or "v<major>.<minor>" here; a bare "24.10" is rejected by Apache with a 403.
+# "latest" always resolves to the installed version; use "v24.10" to pin.
+# Omitting api_version entirely makes the crate default to "latest".
+api_version = "latest"
+
+# Credentials: the container's admin account (see CENTREON_ADMIN_PASSWORD).
+username = "admin"
+password = "Centreon!2024"
+
+# Alternatively, authenticate with a static long-lived API token instead of
+# username/password:
+# token = "your-token-here"

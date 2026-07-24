@@ -1,0 +1,53 @@
+# Local Centreon central server (centreon-web + bundled MariaDB) used as the
+# integration-test target for the centreon-api crate. See ./README.md.
+#
+# There is no official, supported Centreon container image: the packages are
+# built to be installed onto a systemd-managed server. We therefore start from
+# an AlmaLinux 9 systemd base image (the distribution Centreon 24.10 targets)
+# and let Centreon's own `unattended.sh` installer run on first boot, exactly
+# as it would on a real host. See firstboot.sh / centreon-firstboot.service.
+FROM quay.io/almalinuxorg/9-init:latest
+
+# Which Centreon to install. These are consumed by firstboot.sh at first boot.
+ARG CENTREON_VERSION=24.10
+ARG CENTREON_REPO=stable
+# Password set for the `admin` account by the silent web-install wizard. This is
+# a throwaway local-test credential, never a real secret.
+ARG CENTREON_ADMIN_PASSWORD=Centreon!2024
+
+ENV CENTREON_VERSION=${CENTREON_VERSION} \
+    CENTREON_REPO=${CENTREON_REPO} \
+    CENTREON_ADMIN_PASSWORD=${CENTREON_ADMIN_PASSWORD}
+
+# Tools the first-boot installer relies on. curl (as curl-minimal) and
+# procps-ng ship in the base image; hostname is pulled in for the installer's
+# environment probing. --allowerasing lets the full curl replace curl-minimal
+# if dnf prefers it, without failing the build on the conflict.
+#
+# Enable CRB + EPEL here rather than leaving it to unattended.sh: several
+# Centreon deps (e.g. gorgone's perl(DateTime), perl(JSON::XS), perl(YAML::XS))
+# live in CRB, and unattended.sh's own `config-manager --set-enabled crb` can run
+# before dnf-plugins-core is installed on a minimal base, silently no-opping and
+# leaving those deps unresolvable. Enabling them at build time is deterministic.
+#
+# DL3041 (pin dnf package versions) is ignored on purpose: this is a disposable
+# integration-test image, and pinning base-OS tool versions would be churn with
+# no reproducibility benefit here (the Centreon version is pinned separately).
+# hadolint ignore=DL3041
+RUN dnf -y --allowerasing install dnf-plugins-core epel-release curl hostname \
+    && dnf config-manager --set-enabled crb \
+    && dnf clean all
+
+COPY firstboot.sh /usr/local/sbin/centreon-firstboot.sh
+COPY seed.sh /usr/local/sbin/centreon-seed.sh
+COPY centreon-firstboot.service /etc/systemd/system/centreon-firstboot.service
+RUN chmod +x /usr/local/sbin/centreon-firstboot.sh /usr/local/sbin/centreon-seed.sh \
+    && systemctl enable centreon-firstboot.service
+
+# centreon-web is served over plain HTTP on :80 inside the container.
+EXPOSE 80
+
+# systemd expects SIGRTMIN+3 for a clean shutdown.
+STOPSIGNAL SIGRTMIN+3
+
+CMD ["/sbin/init"]

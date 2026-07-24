@@ -1,0 +1,19 @@
+[Unit]
+Description=One-time unattended Centreon install for the integration-test target
+After=network-online.target
+Wants=network-online.target
+# Only ever run once; the installer touches the sentinel below on success.
+ConditionPathExists=!/var/lib/centreon-firstboot.done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/centreon-firstboot.sh
+# The unattended installer downloads and installs the full Centreon stack; give
+# it plenty of headroom on a cold cache.
+TimeoutStartSec=2400
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

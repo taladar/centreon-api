@@ -2,7 +2,7 @@
 id: testing-3
 title: live-test convention wired to container
 topic: testing
-status: blocked
+status: ready
 blocked_by: [testing-2]
 ---
 
