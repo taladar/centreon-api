@@ -87,3 +87,22 @@ need to call the login/logout endpoints directly.
 
 Write endpoints that *are* implemented (acknowledgements and downtimes) have
 not been exercised against a live instance as extensively as the read endpoints.
+
+## Testing
+
+The offline unit and fixture tests run with a plain `cargo test` and need no
+Centreon instance.
+
+Live integration tests (in `src/live_tests.rs`) that talk to a real instance
+are all marked `#[ignore]`, so they are skipped by default and only run with:
+
+```sh
+cargo test -- --ignored
+```
+
+They read the instance config from the TOML file named by the
+`CENTREON_TEST_INSTANCE_CONFIG` environment variable (optionally set in a
+`.env` file, see `.env.example`). The `containers/centreon/` directory brings
+up a disposable local Centreon in podman for exactly this purpose and writes
+that config file; see its `README.md`. Never point the live tests at a
+production instance.

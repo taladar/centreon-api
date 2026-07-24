@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 2 |
+| ready | 1 |
 | blocked | 0 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 23 |
+| done | 24 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -32,7 +32,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
 | — | [`release-1`](ready/release-1-first-publish.md) | — | ready |
-| — | [`testing-3`](ready/testing-3-live-test-convention.md) | — | ready |
 
 ## ideas (5)
 
@@ -55,19 +54,14 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (2)
-
-### testing
-
-- [`testing-3`](ready/testing-3-live-test-convention.md) — live-test convention
-  wired to container (blocked by `testing-2` (done))
+## ready (1)
 
 ### release
 
 - [`release-1`](ready/release-1-first-publish.md) — first crates.io publish via
   release.sh (blocked by `docs-1` (done), `testing-1` (done))
 
-## done (23)
+## done (24)
 
 ### scaffold
 
@@ -137,6 +131,8 @@ status. Regenerate this file with `python3 roadmap/index.py`.
   `core-5` (done))
 - [`testing-2`](done/testing-2-podman-container.md) — podman Centreon container
   for integration tests
+- [`testing-3`](done/testing-3-live-test-convention.md) — live-test convention
+  wired to container (blocked by `testing-2` (done))
 
 ### docs
 

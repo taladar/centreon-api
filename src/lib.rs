@@ -9,6 +9,8 @@ pub mod config;
 pub mod error;
 #[cfg(test)]
 mod fixture_tests;
+#[cfg(test)]
+mod live_tests;
 pub mod search;
 pub mod serde;
 
