@@ -1,5 +1,8 @@
 //! Configuration endpoints of the Centreon REST API, currently
-//! `GET configuration/hosts` which lists the configured hosts
+//! `GET configuration/hosts` which lists the configured hosts,
+//! `GET configuration/hosts/groups` which lists the configured host groups
+//! and `GET configuration/services/groups` which lists the configured
+//! service groups
 //!
 //! Unlike the monitoring endpoints these return the objects as they are
 //! configured in Centreon, not their realtime monitoring status; use
@@ -138,9 +141,212 @@ pub struct Host {
     pub is_activated: bool,
 }
 
+/// The endpoint for `GET configuration/hosts/groups`, listing the
+/// configured host groups.
+///
+/// This is a [Pageable] endpoint, use it with
+/// `json_response_body_page`, `json_response_body_all_pages`,
+/// `json_response_body_all_pages_iter` (blocking) or
+/// `json_response_body_all_pages_stream` (async) and [HostGroup] as the
+/// result type.
+///
+/// The fields available to [Search] expressions and [SortBy] are: `id`,
+/// `name`, `alias`, `is_activated`, `hostcategory.id` and
+/// `hostcategory.name`.
+///
+/// ```
+/// use centreon_api::api::configuration::ListHostGroups;
+/// use centreon_api::search::{Search, SortBy};
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = ListHostGroups::builder()
+///     .search(Search::like("name", "%MySQL%"))
+///     .sort_by(vec![SortBy::ascending("name")])
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Default, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct ListHostGroups {
+    /// only return host groups matching this search expression
+    #[builder(default, setter(strip_option))]
+    search: Option<Search>,
+    /// return the host groups sorted by these criteria, in slice order of
+    /// priority
+    #[builder(default)]
+    sort_by: Vec<SortBy>,
+}
+
+impl ListHostGroups {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> ListHostGroupsBuilder {
+        ListHostGroupsBuilder::default()
+    }
+}
+
+impl Endpoint for ListHostGroups {
+    fn method(&self) -> Method {
+        Method::GET
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        "configuration/hosts/groups".into()
+    }
+
+    fn parameters(&self) -> QueryParams<'_> {
+        let mut params = QueryParams::default();
+        params.push_opt("search", self.search.as_ref());
+        if !self.sort_by.is_empty() {
+            params.push("sort_by", self.sort_by.as_slice());
+        }
+        params
+    }
+}
+
+impl ReturnsJsonResponse for ListHostGroups {}
+impl Pageable for ListHostGroups {}
+
+/// a configured host group as returned by [ListHostGroups], following the
+/// `Configuration.Host.Group` schema of the Centreon OpenAPI spec
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HostGroup {
+    /// the id of the host group
+    pub id: u64,
+    /// the name of the host group
+    pub name: String,
+    /// the alias of the host group
+    #[serde(default)]
+    pub alias: Option<String>,
+    /// optional notes pertaining to the host group
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// an optional URL providing more information about the host group
+    #[serde(default)]
+    pub notes_url: Option<String>,
+    /// an optional URL offering more actions to be performed on the host
+    /// group, shown in the host group details
+    #[serde(default)]
+    pub action_url: Option<String>,
+    /// the id of the image associated with the host group
+    #[serde(default)]
+    pub icon_id: Option<u64>,
+    /// the id of the image associated with the host group in the statusmap
+    /// CGI of the monitoring engine
+    #[serde(default)]
+    pub icon_map_id: Option<u64>,
+    /// the geographical coordinates used by the Centreon Map module to
+    /// position the host group on a map
+    #[serde(default)]
+    pub geo_coords: Option<String>,
+    /// the RRD retention duration in days of all the services on hosts in
+    /// this host group
+    #[serde(default)]
+    pub rrd: Option<u64>,
+    /// comments on the host group
+    #[serde(default)]
+    pub comment: Option<String>,
+    /// whether the host group is activated
+    pub is_activated: bool,
+}
+
+/// The endpoint for `GET configuration/services/groups`, listing the
+/// configured service groups.
+///
+/// This is a [Pageable] endpoint, use it with
+/// `json_response_body_page`, `json_response_body_all_pages`,
+/// `json_response_body_all_pages_iter` (blocking) or
+/// `json_response_body_all_pages_stream` (async) and [ServiceGroup] as the
+/// result type.
+///
+/// The fields available to [Search] expressions and [SortBy] are: `id`,
+/// `name`, `alias`, `is_activated`, `host.id`, `host.name`,
+/// `hostgroup.id`, `hostgroup.name`, `hostcategory.id`,
+/// `hostcategory.name`, `servicecategory.id` and `servicecategory.name`.
+///
+/// ```
+/// use centreon_api::api::configuration::ListServiceGroups;
+/// use centreon_api::search::{Search, SortBy};
+///
+/// # fn main() -> Result<(), centreon_api::Error> {
+/// let endpoint = ListServiceGroups::builder()
+///     .search(Search::like("name", "%MySQL%"))
+///     .sort_by(vec![SortBy::ascending("name")])
+///     .build()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug, Clone, Default, Builder)]
+#[builder(build_fn(error = "crate::Error"))]
+pub struct ListServiceGroups {
+    /// only return service groups matching this search expression
+    #[builder(default, setter(strip_option))]
+    search: Option<Search>,
+    /// return the service groups sorted by these criteria, in slice order
+    /// of priority
+    #[builder(default)]
+    sort_by: Vec<SortBy>,
+}
+
+impl ListServiceGroups {
+    /// Create a builder for the endpoint.
+    #[must_use]
+    pub fn builder() -> ListServiceGroupsBuilder {
+        ListServiceGroupsBuilder::default()
+    }
+}
+
+impl Endpoint for ListServiceGroups {
+    fn method(&self) -> Method {
+        Method::GET
+    }
+
+    fn endpoint(&self) -> Cow<'static, str> {
+        "configuration/services/groups".into()
+    }
+
+    fn parameters(&self) -> QueryParams<'_> {
+        let mut params = QueryParams::default();
+        params.push_opt("search", self.search.as_ref());
+        if !self.sort_by.is_empty() {
+            params.push("sort_by", self.sort_by.as_slice());
+        }
+        params
+    }
+}
+
+impl ReturnsJsonResponse for ListServiceGroups {}
+impl Pageable for ListServiceGroups {}
+
+/// a configured service group as returned by [ListServiceGroups],
+/// following the `Configuration.Service.Group` schema of the Centreon
+/// OpenAPI spec
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ServiceGroup {
+    /// the id of the service group
+    pub id: u64,
+    /// the name of the service group
+    pub name: String,
+    /// the alias of the service group
+    #[serde(default)]
+    pub alias: Option<String>,
+    /// the geographical coordinates used by the Centreon Map module to
+    /// position the service group on a map
+    #[serde(default)]
+    pub geo_coords: Option<String>,
+    /// comments on the service group
+    #[serde(default)]
+    pub comment: Option<String>,
+    /// whether the service group is activated
+    pub is_activated: bool,
+}
+
 #[cfg(test)]
 mod test {
-    use super::{Host, ListHosts, ObjectRef};
+    use super::{
+        Host, HostGroup, ListHostGroups, ListHosts, ListServiceGroups, ObjectRef, ServiceGroup,
+    };
     use crate::api::Endpoint as _;
     use crate::search::{Search, SortBy};
     use pretty_assertions::assert_eq;
@@ -339,6 +545,247 @@ mod test {
                 severity: None,
                 categories: vec![],
                 groups: vec![],
+                is_activated: false,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_host_groups_endpoint_defaults() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListHostGroups::builder().build()?;
+        assert_eq!(endpoint.method(), Method::GET);
+        assert_eq!(endpoint.endpoint(), "configuration/hosts/groups");
+        assert!(
+            endpoint.body()?.is_none(),
+            "list host groups should not have a request body"
+        );
+        let mut url = url::Url::parse("https://example.com/centreon/api/latest/")?;
+        url = url.join(&endpoint.endpoint())?;
+        endpoint.parameters().add_to_url(&mut url);
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/centreon/api/latest/configuration/hosts/groups",
+            "an unfiltered listing should not have any query parameters"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_host_groups_parameters() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListHostGroups::builder()
+            .search(Search::like("name", "%MySQL%"))
+            .sort_by(vec![
+                SortBy::ascending("hostcategory.name"),
+                SortBy::ascending("name"),
+            ])
+            .build()?;
+        let mut url =
+            url::Url::parse("https://example.com/centreon/api/latest/configuration/hosts/groups")?;
+        endpoint.parameters().add_to_url(&mut url);
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (
+                    "search".to_string(),
+                    r#"{"name":{"$lk":"%MySQL%"}}"#.to_string()
+                ),
+                (
+                    "sort_by".to_string(),
+                    r#"{"hostcategory.name":"ASC","name":"ASC"}"#.to_string()
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    /// a host group based on the field examples of the
+    /// `Configuration.Host.Group` schema in the Centreon OpenAPI spec
+    /// (`centreon/doc/API/centreon-api.yaml` on the 24.10.x branch)
+    #[test]
+    fn test_parse_host_group() -> Result<(), Box<dyn Error>> {
+        let parsed: HostGroup = serde_json::from_str(
+            r#"
+            {
+                "id": 1,
+                "name": "MySQL-Servers",
+                "alias": "All MySQL Servers",
+                "notes": "my notes",
+                "notes_url": "notes url",
+                "action_url": "action url",
+                "icon_id": 1,
+                "icon_map_id": 1,
+                "geo_coords": "48.51,2.20",
+                "rrd": 2,
+                "comment": "a comment",
+                "is_activated": true
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            HostGroup {
+                id: 1,
+                name: "MySQL-Servers".to_string(),
+                alias: Some("All MySQL Servers".to_string()),
+                notes: Some("my notes".to_string()),
+                notes_url: Some("notes url".to_string()),
+                action_url: Some("action url".to_string()),
+                icon_id: Some(1),
+                icon_map_id: Some(1),
+                geo_coords: Some("48.51,2.20".to_string()),
+                rrd: Some(2),
+                comment: Some("a comment".to_string()),
+                is_activated: true,
+            }
+        );
+        Ok(())
+    }
+
+    /// a host group with only the always-present fields and explicit nulls
+    /// for the nullable ones, checking that all the optional fields
+    /// default correctly
+    #[test]
+    fn test_parse_minimal_host_group() -> Result<(), Box<dyn Error>> {
+        let parsed: HostGroup = serde_json::from_str(
+            r#"
+            {
+                "id": 53,
+                "name": "minimal-host-group",
+                "alias": null,
+                "notes": null,
+                "notes_url": null,
+                "action_url": null,
+                "icon_id": null,
+                "icon_map_id": null,
+                "geo_coords": null,
+                "rrd": null,
+                "comment": null,
+                "is_activated": false
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            HostGroup {
+                id: 53,
+                name: "minimal-host-group".to_string(),
+                alias: None,
+                notes: None,
+                notes_url: None,
+                action_url: None,
+                icon_id: None,
+                icon_map_id: None,
+                geo_coords: None,
+                rrd: None,
+                comment: None,
+                is_activated: false,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_service_groups_endpoint_defaults() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListServiceGroups::builder().build()?;
+        assert_eq!(endpoint.method(), Method::GET);
+        assert_eq!(endpoint.endpoint(), "configuration/services/groups");
+        assert!(
+            endpoint.body()?.is_none(),
+            "list service groups should not have a request body"
+        );
+        let mut url = url::Url::parse("https://example.com/centreon/api/latest/")?;
+        url = url.join(&endpoint.endpoint())?;
+        endpoint.parameters().add_to_url(&mut url);
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/centreon/api/latest/configuration/services/groups",
+            "an unfiltered listing should not have any query parameters"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_list_service_groups_parameters() -> Result<(), Box<dyn Error>> {
+        let endpoint = ListServiceGroups::builder()
+            .search(Search::like("hostgroup.name", "%web%"))
+            .sort_by(vec![SortBy::ascending("name")])
+            .build()?;
+        let mut url = url::Url::parse(
+            "https://example.com/centreon/api/latest/configuration/services/groups",
+        )?;
+        endpoint.parameters().add_to_url(&mut url);
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            pairs,
+            vec![
+                (
+                    "search".to_string(),
+                    r#"{"hostgroup.name":{"$lk":"%web%"}}"#.to_string()
+                ),
+                ("sort_by".to_string(), r#"{"name":"ASC"}"#.to_string()),
+            ]
+        );
+        Ok(())
+    }
+
+    /// a service group based on the field examples of the
+    /// `Configuration.Service.Group` schema in the Centreon OpenAPI spec
+    /// (`centreon/doc/API/centreon-api.yaml` on the 24.10.x branch)
+    #[test]
+    fn test_parse_service_group() -> Result<(), Box<dyn Error>> {
+        let parsed: ServiceGroup = serde_json::from_str(
+            r#"
+            {
+                "id": 1,
+                "name": "MySQL-Servers",
+                "alias": "All MySQL Servers",
+                "geo_coords": "48.51,2.20",
+                "comment": "a comment",
+                "is_activated": true
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            ServiceGroup {
+                id: 1,
+                name: "MySQL-Servers".to_string(),
+                alias: Some("All MySQL Servers".to_string()),
+                geo_coords: Some("48.51,2.20".to_string()),
+                comment: Some("a comment".to_string()),
+                is_activated: true,
+            }
+        );
+        Ok(())
+    }
+
+    /// a service group with only the always-present fields and explicit
+    /// nulls for the nullable ones, checking that all the optional fields
+    /// default correctly
+    #[test]
+    fn test_parse_minimal_service_group() -> Result<(), Box<dyn Error>> {
+        let parsed: ServiceGroup = serde_json::from_str(
+            r#"
+            {
+                "id": 27,
+                "name": "minimal-service-group",
+                "alias": null,
+                "geo_coords": null,
+                "comment": null,
+                "is_activated": false
+            }
+            "#,
+        )?;
+        assert_eq!(
+            parsed,
+            ServiceGroup {
+                id: 27,
+                name: "minimal-service-group".to_string(),
+                alias: None,
+                geo_coords: None,
+                comment: None,
                 is_activated: false,
             }
         );

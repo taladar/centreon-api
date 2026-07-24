@@ -12,11 +12,11 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 | Status | Cases |
 | --- | --- |
 | ideas | 5 |
-| ready | 5 |
+| ready | 4 |
 | blocked | 2 |
 | in-progress | 0 |
 | bugs | 0 |
-| done | 18 |
+| done | 19 |
 | deferred | 0 |
 | wont-do | 0 |
 | **total** | **30** |
@@ -31,7 +31,6 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 | Records | Case | Owner | Status |
 | --- | --- | --- | --- |
-| — | [`config-2`](ready/config-2-config-groups-read.md) | — | ready |
 | — | [`config-3`](ready/config-3-config-services-read.md) | — | ready |
 | — | [`docs-1`](ready/docs-1-readme-capability-matrix.md) | — | ready |
 | — | [`testing-1`](ready/testing-1-fixture-tests.md) | — | ready |
@@ -58,12 +57,10 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`config-6`](ideas/config-6-poller-reload.md) — poller config
   generate/reload/apply (blocked by `config-5`)
 
-## ready (5)
+## ready (4)
 
 ### config
 
-- [`config-2`](ready/config-2-config-groups-read.md) — host groups + service
-  groups read (blocked by `config-1` (done))
 - [`config-3`](ready/config-3-config-services-read.md) — services read (blocked
   by `config-1` (done))
 
@@ -92,7 +89,7 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 - [`release-1`](blocked/release-1-first-publish.md) — first crates.io publish
   via release.sh (blocked by `docs-1`, `testing-1`)
 
-## done (18)
+## done (19)
 
 ### scaffold
 
@@ -150,3 +147,5 @@ status. Regenerate this file with `python3 roadmap/index.py`.
 
 - [`config-1`](done/config-1-config-hosts-read.md) — configuration hosts read
   (blocked by `query-1` (done), `query-2` (done), `auth-2` (done))
+- [`config-2`](done/config-2-config-groups-read.md) — host groups + service
+  groups read (blocked by `config-1` (done))
