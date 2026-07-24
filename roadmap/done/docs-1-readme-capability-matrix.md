@@ -2,7 +2,7 @@
 id: docs-1
 title: README capability matrix + crate docs
 topic: docs
-status: ready
+status: done
 blocked_by: [monitoring-1]
 ---
 

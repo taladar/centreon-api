@@ -2,7 +2,7 @@
 id: release-1
 title: first crates.io publish via release.sh
 topic: release
-status: blocked
+status: ready
 blocked_by: [docs-1, testing-1]
 ---
 
