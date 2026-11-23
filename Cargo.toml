@@ -18,7 +18,7 @@ exclude = [".env", "tarpaulin-report.html", "tarpaulin-report.json"]
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-bytes = { version = "1.12.1" }
+bytes = { version = "1.12.2" }
 derive_builder = { version = "0.20.2" }
 fs-err = { version = "3.3.2" }
 futures = { version = "0.3.34" }
@@ -28,9 +28,9 @@ serde_json = { version = "1.0.154" }
 serde_path_to_error = { version = "0.1.20" }
 thiserror = { version = "2.0.21" }
 time = { version = "0.3.55", features = ["macros", "serde", "serde-human-readable"] }
-toml = { version = "1.2.1" }
+toml = { version = "1.2.2" }
 tracing = { version = "0.1.44" }
-url = { version = "2.5.8" }
+url = { version = "2.5.9" }
 
 [dev-dependencies]
 dotenvy = { version = "0.15.7" }
