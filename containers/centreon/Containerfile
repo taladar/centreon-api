@@ -13,8 +13,14 @@ ARG CENTREON_VERSION=24.10
 ARG CENTREON_REPO=stable
 # Password set for the `admin` account by the silent web-install wizard. This is
 # a throwaway local-test credential, never a real secret.
+# DL3064 (sensitive data in ARG/ENV) does not apply: the container only runs
+# locally as a test target and firstboot.sh needs the password in its
+# environment.
+# hadolint ignore=DL3064
 ARG CENTREON_ADMIN_PASSWORD=Centreon!2024
 
+# Same throwaway test credential as above, see the DL3064 note there.
+# hadolint ignore=DL3064
 ENV CENTREON_VERSION=${CENTREON_VERSION} \
     CENTREON_REPO=${CENTREON_REPO} \
     CENTREON_ADMIN_PASSWORD=${CENTREON_ADMIN_PASSWORD}
