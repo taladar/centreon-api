@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3 - 2026-12-04 09:59:46Z
+
+### ⚙️ Miscellaneous Tasks
+
+- *(container)* Ignore hadolint DL3064 for the test admin password
+- *(dependencies)* Update dependencies
+
 ## 0.1.2 - 2026-11-23 11:32:11Z
 
 ### ⚙️ Miscellaneous Tasks
